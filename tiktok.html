@@ -1,0 +1,12 @@
+<!DOCTYPE html>
+<html lang="fr"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Démasqué – TikTok</title>
+<style>body{margin:0;min-height:100vh;display:grid;place-items:center;background:#ffd23f;color:#111;font:18px/1.5 system-ui,sans-serif;text-align:center;padding:24px}
+main{max-width:420px}h1{font-size:30px;line-height:1.1;margin:0 0 12px}p{margin:8px 0}.d{font-size:14px;background:#fff8;border-radius:10px;padding:8px 12px;word-break:break-word}a{color:#111;font-weight:800}</style></head>
+<body><main id="m"></main>
+<script>
+const q=new URLSearchParams(location.search),m=document.getElementById('m');
+const el=(t,txt,c)=>{const e=document.createElement(t);e.textContent=txt;if(c)e.className=c;m.appendChild(e)};
+if(q.get('ok')){el('h1','C’est bon !');el('p','Ton compte TikTok'+(q.get('name')?' « '+q.get('name')+' »':'')+' est lié.');el('p','Reviens dans l’application Démasqué : ton profil TikTok y apparaît.')}
+else{el('h1',q.get('err')||'Connexion TikTok non terminée.');if(q.get('code'))el('p','Code : '+q.get('code'),'d');if(q.get('d'))el('p',q.get('d'),'d');if(q.get('redirect'))el('p','Adresse de retour envoyée : '+q.get('redirect'),'d');el('p','Tu peux fermer cette page et réessayer depuis l’application.')}
+el('p','');const a=document.createElement('a');a.href='app/';a.textContent='Ouvrir le jeu sur le web';m.lastChild.appendChild(a);
+</script></body></html>
