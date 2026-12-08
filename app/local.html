@@ -1,0 +1,262 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Démasqué ! Le jeu</title>
+<meta name="claude:search" content="Jeu de soirée gratuit à jouer sur un seul téléphone qu'on se passe. Chaque joueur dépose en secret des vidéos qu'il a likées, repostées ou mises en favori, puis les autres devinent à qui elles appartiennent, avec points, séries et classement. Contient aussi un mode Imposteur avec mots secrets et un mode Qui de nous. Style autocollant jaune et noir, cartes colorées épaisses.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Dela+Gothic+One&family=Manrope:wght@500;700;800&display=swap" rel="stylesheet">
+<style>
+/* VOICE: loud, cheeky, party-at-the-kitchen-table; short shouted lines.
+   IDEA: a sticker sheet / party card deck: thick black outlines, offset shadows, slapped-on labels.
+   PICTURE: the game itself: big mode cards, the video stage, the vote grid, the reveal stamp.
+   COLOUR and TYPE: sun yellow ground, black ink, each mode its own flat colour; Dela Gothic One + Manrope.
+   LAYOUT: one phone-width column centred, sticky top bar, big thumb buttons at the bottom of each screen. */
+:root{color-scheme:light dark;--bg:light-dark(#ffd23f,#1a1608);--paper:light-dark(#fffbea,#26220f);--ink:light-dark(#111,#fff6d6);--line:light-dark(#111,#fff6d6);--mute:light-dark(#4a4430,#c9bf98);--sh:light-dark(#111,#000)}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.5 Manrope,system-ui,sans-serif;overflow-x:clip;min-height:100dvh}
+#app{max-width:520px;margin:0 auto;padding:16px 16px 40px;min-height:100dvh;display:flex;flex-direction:column}
+h1,h2,.big{font-family:"Dela Gothic One",Impact,sans-serif;font-weight:400;line-height:1.02;margin:0;text-wrap:balance}
+h1{font-size:clamp(40px,12vw,56px)}
+h2{font-size:clamp(28px,8vw,38px);text-align:center}
+p{margin:.4em 0}
+.top{display:flex;align-items:center;gap:10px;margin-bottom:14px}
+.top .t{flex:1;font-weight:800;text-align:center}
+.ico{width:44px;height:44px;border-radius:12px;border:2.5px solid var(--line);background:var(--paper);color:var(--ink);font:800 20px Manrope;cursor:pointer;display:grid;place-items:center}
+.card{background:var(--paper);border:3px solid var(--line);border-radius:20px;box-shadow:5px 5px 0 var(--sh);padding:18px}
+.btn{display:block;width:100%;min-height:56px;border:3px solid var(--line);border-radius:16px;background:#111;color:#ffd23f;font:400 19px "Dela Gothic One",sans-serif;cursor:pointer;box-shadow:4px 4px 0 var(--sh);margin-top:12px;transition:transform .08s}
+.btn:active{transform:translate(3px,3px);box-shadow:1px 1px 0 var(--sh)}
+.btn.alt{background:var(--paper);color:var(--ink)}
+.btn.hot{background:#ff3d7f;color:#fff}
+.btn:disabled{opacity:.45;cursor:not-allowed}
+button:focus-visible,input:focus-visible,a:focus-visible,select:focus-visible{outline:3px solid #2d6cff;outline-offset:3px}
+.grow{flex:1}
+.logo{margin:6vh 0 10px;text-align:center}
+.logo .stamp{display:inline-block;background:#111;color:#ffd23f;border:3px solid var(--line);padding:14px 22px 18px;border-radius:22px;transform:rotate(-3deg);box-shadow:6px 6px 0 #ff3d7f}
+.logo .stamp h1{white-space:nowrap;font-size:clamp(34px,11vw,52px)}
+.logo .stamp span{display:block;font-size:15px;color:#fff;letter-spacing:.02em;margin-top:6px;font-family:Manrope;font-weight:800}
+.tag{text-align:center;font-weight:700;max-width:34ch;margin:18px auto}
+.free{display:inline-block;background:#19c37d;color:#fff;border:2.5px solid var(--line);border-radius:999px;padding:4px 12px;font-weight:800;font-size:14px;transform:rotate(2deg)}
+.players{display:grid;gap:8px;margin:12px 0}
+.pl{display:flex;align-items:center;gap:10px;background:var(--paper);border:2.5px solid var(--line);border-radius:14px;padding:6px 8px}
+.pl input{flex:1;border:0;background:none;color:var(--ink);font:700 17px Manrope;min-height:40px}
+.av{flex:none;width:40px;height:40px;border-radius:50%;border:2.5px solid var(--line);display:grid;place-items:center;font:400 18px "Dela Gothic One";color:#fff}
+.av.xl{width:120px;height:120px;font-size:54px;border-width:4px;box-shadow:5px 5px 0 var(--sh)}
+.row{display:flex;gap:8px}
+.row input{flex:1;min-height:52px;border:3px solid var(--line);border-radius:14px;padding:0 14px;font:700 17px Manrope;background:var(--paper);color:var(--ink)}
+.row .ico{width:56px;height:56px;background:#111;color:#ffd23f}
+.modes{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px}
+.mode{position:relative;aspect-ratio:1/1.05;border:3px solid var(--line);border-radius:20px;box-shadow:4px 4px 0 var(--sh);color:#fff;padding:12px;text-align:left;cursor:pointer;display:flex;flex-direction:column;justify-content:flex-end;overflow:hidden;font:inherit}
+.mode b{font:400 clamp(20px,6vw,26px)/1 "Dela Gothic One";position:relative}
+.mode small{position:relative;font-weight:700;font-size:13px;opacity:.95;margin-top:6px}
+.mode i{position:absolute;top:10px;right:10px;font-style:normal;font-size:12px;font-weight:800;background:rgba(0,0,0,.35);border-radius:999px;padding:2px 9px}
+.mode svg{position:absolute;top:-6%;left:-6%;width:70%;opacity:.28}
+.mode:disabled{filter:grayscale(.8);opacity:.6}
+.hint{font-size:14px;color:var(--mute);text-align:center;margin:10px 0}
+.chips{display:flex;flex-wrap:wrap;gap:6px;margin:8px 0}
+.chip{min-height:40px;padding:6px 12px;border:2.5px solid var(--line);border-radius:999px;background:var(--paper);color:var(--ink);font:800 14px Manrope;cursor:pointer}
+.chip[aria-pressed=true]{background:#111;color:#ffd23f}
+.items{display:grid;gap:6px;margin-top:10px}
+.it{display:flex;align-items:center;gap:8px;font-size:14px;font-weight:700;background:var(--bg);border:2px solid var(--line);border-radius:10px;padding:6px 8px}
+.it span{flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.it button{border:0;background:none;color:var(--ink);font:800 18px Manrope;cursor:pointer;min-width:36px;min-height:36px}
+.upl{display:flex;align-items:center;justify-content:center;min-height:56px;border:3px dashed var(--line);border-radius:14px;font-weight:800;cursor:pointer;margin-top:10px;text-align:center;padding:8px}
+.stage{position:relative;border:3px solid var(--line);border-radius:24px;overflow:hidden;box-shadow:6px 6px 0 var(--sh);background:#111;aspect-ratio:9/14;max-height:62dvh;margin:0 auto;width:100%}
+.stage video,.stage img{width:100%;height:100%;object-fit:contain;display:block;background:#000}
+.stage .lnk{position:absolute;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:16px;padding:24px;text-align:center;color:#fff}
+.stage .lnk a{background:#ffd23f;color:#111;border:3px solid #fff;border-radius:16px;padding:14px 20px;font:400 18px "Dela Gothic One";text-decoration:none}
+.pill{position:absolute;top:12px;left:12px;background:rgba(0,0,0,.55);color:#fff;font-weight:800;font-size:14px;padding:6px 12px;border-radius:999px;z-index:2}
+.vgrid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:10px;margin-top:14px}
+.vt{border:3px solid var(--line);border-radius:16px;background:var(--paper);color:var(--ink);padding:12px 6px;display:flex;flex-direction:column;align-items:center;gap:6px;font:800 15px Manrope;cursor:pointer;min-height:96px;overflow:hidden}
+.vt span{max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.vt[aria-pressed=true]{background:#111;color:#ffd23f;transform:rotate(-2deg);box-shadow:4px 4px 0 #ff3d7f}
+.reveal{text-align:center;margin-top:3vh}
+.reveal .av{margin:0 auto 18px;animation:pop .5s cubic-bezier(.2,1.6,.4,1)}
+@keyframes pop{from{transform:scale(.2) rotate(-30deg)}to{transform:none}}
+.board{display:grid;gap:8px;margin-top:18px}
+.bl{display:flex;align-items:center;gap:10px;background:var(--paper);border:3px solid var(--line);border-radius:14px;padding:10px 12px;font-weight:800}
+.bl .n{font:400 22px "Dela Gothic One";width:28px}
+.bl .nm{flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.bl .pts{font-variant-numeric:tabular-nums}
+.bl .st{font-size:13px;background:#ff7a00;color:#fff;border-radius:999px;padding:2px 8px;white-space:nowrap}
+.bl.ok{background:#19c37d;color:#fff}.bl.ko{opacity:.75}
+.hand{text-align:center;margin:auto 0}
+.hand .big{font-size:clamp(34px,10vw,48px);margin:16px 0}
+.secret{text-align:center;padding:34px 18px}
+.secret .big{font-size:clamp(34px,11vw,52px);margin:10px 0;word-break:break-word}
+.timer{font:400 clamp(64px,22vw,110px)/1 "Dela Gothic One";text-align:center;margin:20px 0;font-variant-numeric:tabular-nums}
+.bar{height:44px;border:3px solid var(--line);border-radius:12px;background:var(--paper);position:relative;overflow:hidden;margin-top:8px}
+.bar i{position:absolute;inset:0 auto 0 0;background:#00b3c7;transition:width .6s}
+.bar span{position:relative;display:flex;justify-content:space-between;align-items:center;height:100%;padding:0 12px;font-weight:800}
+.podium{display:flex;align-items:flex-end;justify-content:center;gap:8px;margin:26px 0 8px}
+.podium div{flex:1;max-width:130px;text-align:center;font-weight:800}
+.podium .blk{border:3px solid var(--line);border-bottom:0;border-radius:14px 14px 0 0;background:#111;color:#ffd23f;font:400 30px "Dela Gothic One";display:grid;place-items:center;margin-top:6px}
+.opt{display:flex;align-items:center;justify-content:space-between;gap:10px;font-weight:700;margin-top:10px}
+.opt select{min-height:44px;font:700 16px Manrope;border:2.5px solid var(--line);border-radius:12px;background:var(--paper);color:var(--ink);padding:0 10px}
+.note{font-size:13px;color:var(--mute);text-align:center;margin-top:18px}
+@media(prefers-reduced-motion:reduce){*{animation:none!important;transition:none!important}}
+</style>
+</head>
+<body>
+<div id="app"><div class="logo"><h1>Démasqué !</h1></div></div>
+<input type="file" id="file" accept="video/*,image/*" multiple hidden>
+<script>
+{
+const app=document.getElementById('app'),fileIn=document.getElementById('file');
+const esc=s=>String(s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const COLORS=['#ff3d7f','#2d6cff','#ff7a00','#19c37d','#8a4dff','#00b3c7','#e63b2e','#b8860b','#0f9d58','#d6336c'];
+const shuffle=a=>{a=[...a];for(let i=a.length-1;i>0;i--){const j=Math.floor(Math.random()*(i+1));[a[i],a[j]]=[a[j],a[i]]}return a};
+const pickOne=a=>a[Math.floor(Math.random()*a.length)];
+const saved=(()=>{try{return JSON.parse(localStorage.getItem('demasque.players'))||[]}catch(e){return[]}})();
+
+const CATS={like:{l:'Liké',v:'A LIKÉ'},repost:{l:'Reposté',v:'A REPOSTÉ'},fav:{l:'Favori',v:'A MIS EN FAVORI'},vintage:{l:'Vieux like',v:'A LIKÉ ÇA IL Y A LONGTEMPS'},fresh:{l:'Like récent',v:'A LIKÉ ÇA CETTE SEMAINE'}};
+const MODES=[
+ {k:'like',n:'Le Like',d:'Qui a liké cette vidéo ?',c:'#ff3d7f',min:3,cats:['like','vintage','fresh'],shape:'heart'},
+ {k:'imp',n:'Imposteur',d:'Un mot secret, un menteur',c:'#111',min:3,shape:'mask'},
+ {k:'repost',n:'Le Repost',d:'Qui a partagé ça ?',c:'#2d6cff',min:3,cats:['repost'],shape:'loop'},
+ {k:'qdn',n:'Qui de nous',d:'Vote pour le plus susceptible',c:'#00b3c7',min:3,shape:'hand'},
+ {k:'fav',n:'Le Favori',d:'Qui garde ça en favori ?',c:'#ff7a00',min:3,cats:['fav'],shape:'star'},
+ {k:'all',n:'Tout-en-un',d:'Likes, reposts, favoris mélangés',c:'#8a4dff',min:3,cats:['like','repost','fav','vintage','fresh'],shape:'dice'},
+ {k:'vintage',n:'Vintage',d:'Les likes les plus anciens',c:'#8c5a2b',min:3,cats:['vintage'],shape:'clock'},
+ {k:'fresh',n:'Fresh',d:'Les likes de la semaine',c:'#19c37d',min:3,cats:['fresh'],shape:'bolt'}
+];
+const SHAPES={heart:'<path d="M50 88 12 50a22 22 0 0 1 38-30 22 22 0 0 1 38 30z" fill="#fff"/>',mask:'<path d="M10 30q40-14 80 0-2 40-40 50Q12 70 10 30z" fill="#ffd23f"/>',loop:'<path d="M20 50a30 30 0 0 1 54-18l8-8v28H54l10-10a18 18 0 0 0-32 8zM80 50a30 30 0 0 1-54 18l-8 8V48h28L36 58a18 18 0 0 0 32-8z" fill="#fff"/>',hand:'<path d="M30 90V40a8 8 0 0 1 16 0V20a8 8 0 0 1 16 0v30l14-10a8 8 0 0 1 10 12L62 90z" fill="#fff"/>',star:'<path d="m50 8 12 28 30 3-23 20 7 30-26-16-26 16 7-30L8 39l30-3z" fill="#fff"/>',dice:'<rect x="14" y="14" width="72" height="72" rx="16" fill="#fff"/>',clock:'<circle cx="50" cy="50" r="40" fill="#fff"/>',bolt:'<path d="M58 6 20 56h26l-6 38 40-52H54z" fill="#fff"/>'};
+
+const WORDS=[['Pizza','Nourriture'],['Sushi','Nourriture'],['Croissant','Nourriture'],['Raclette','Nourriture'],['Kebab','Nourriture'],['Crêpe','Nourriture'],['Plage','Lieux'],['Piscine','Lieux'],['Cinéma','Lieux'],['Boîte de nuit','Lieux'],['Aéroport','Lieux'],['Hôpital','Lieux'],['Supermarché','Lieux'],['Lycée','Lieux'],['Chat','Animaux'],['Requin','Animaux'],['Pingouin','Animaux'],['Girafe','Animaux'],['Moustique','Animaux'],['Football','Sport'],['Ski','Sport'],['Boxe','Sport'],['Bowling','Sport'],['Guitare','Objets'],['Brosse à dents','Objets'],['Parapluie','Objets'],['Trottinette','Objets'],['Chargeur','Objets'],['Pompier','Métiers'],['Prof','Métiers'],['Dentiste','Métiers'],['Influenceur','Métiers'],['Astronaute','Métiers'],['Noël','Fêtes'],['Halloween','Fêtes'],['Anniversaire','Fêtes'],['Mariage','Fêtes'],['Karaoké','Soirée'],['Selfie','Réseaux'],['Story','Réseaux'],['Live','Réseaux'],['Vampire','Fiction'],['Zombie','Fiction'],['Licorne','Fiction']];
+const QDN=['Qui de nous finira célèbre ?','Qui rate toujours son réveil ?','Qui survivrait le moins longtemps à une apocalypse zombie ?','Qui a le plus de photos inutiles dans sa galerie ?','Qui rit à ses propres blagues ?','Qui passe le plus de temps sur son téléphone ?','Qui oublierait un anniversaire ?','Qui deviendrait président ?','Qui pleure devant un dessin animé ?','Qui commande toujours la même chose au resto ?','Qui se perd même avec un GPS ?','Qui lance les meilleures soirées ?','Qui répond aux messages trois jours après ?','Qui ferait le meilleur prof ?','Qui gagnerait à un jeu télé ?','Qui a le pire goût musical ?','Qui dort le plus ?','Qui mange le dernier morceau sans demander ?','Qui se transformerait en influenceur ?','Qui a le plus de chances de partir vivre à l\'étranger ?','Qui chante le plus faux ?','Qui garde le mieux un secret ?','Qui serait le premier éliminé de Koh-Lanta ?','Qui envoie le plus de vocaux ?','Qui arrive toujours en retard ?','Qui ferait le meilleur détective ?','Qui raconte les pires blagues ?','Qui a la meilleure mémoire ?','Qui pourrait vivre sans internet ?','Qui serait le meilleur parent ?'];
+
+const S={screen:'home',players:saved.length?saved:[],mode:null,items:[],dep:0,depCat:null,rounds:[],r:0,votes:{},vi:0,scores:{},nRounds:8,clue:true,imp:null,qdn:null,timer:null};
+const P=id=>S.players.find(p=>p.id===id);
+const savePlayers=()=>{try{localStorage.setItem('demasque.players',JSON.stringify(S.players))}catch(e){}};
+const av=(p,xl)=>'<span class="av'+(xl?' xl':'')+'" style="background:'+p.color+'">'+esc((p.name[0]||'?').toUpperCase())+'</span>';
+const top=(t,back='modes')=>'<div class="top"><button class="ico" data-a="go" data-v="'+back+'" aria-label="Retour">‹</button><div class="t">'+esc(t)+'</div><span style="width:44px"></span></div>';
+const go=s=>{clearInterval(S.timer);S.screen=s;render();scrollTo(0,0)};
+const resetScores=()=>{S.scores={};S.players.forEach(p=>S.scores[p.id]={pts:0,streak:0})};
+const ranking=()=>[...S.players].sort((a,b)=>S.scores[b.id].pts-S.scores[a.id].pts);
+const boardHtml=(mark)=>'<div class="board">'+ranking().map((p,i)=>{const s=S.scores[p.id];const cls=mark?(mark[p.id]===true?' ok':mark[p.id]===false?' ko':''):'';return '<div class="bl'+cls+'"><span class="n">'+(i+1)+'</span>'+av(p)+'<span class="nm">'+esc(p.name)+'</span>'+(s.streak>1?'<span class="st">série ×'+s.streak+'</span>':'')+'<span class="pts">'+s.pts+'</span></div>'}).join('')+'</div>';
+
+const V={
+home:()=>'<div class="logo"><div class="stamp"><h1>Démasqué !</h1><span>le jeu qui balance tes likes</span></div></div><p class="tag">Devine qui a liké quoi, démasque l\'imposteur, vote pour tes potes. Un seul téléphone, que vous vous passez.</p><p style="text-align:center"><span class="free">100 % gratuit, sans pub</span></p><div class="grow"></div><button class="btn" data-a="go" data-v="players">Nouvelle partie</button><a class="btn alt" href="index.html" style="text-align:center;line-height:50px;text-decoration:none">Retour au menu</a><p class="note">Tout reste sur ce téléphone : rien n\'est envoyé, aucun compte à connecter.</p>',
+players:()=>top('Les joueurs','home')+'<h2>Qui joue ?</h2><div class="players">'+S.players.map(p=>'<div class="pl">'+av(p)+'<input value="'+esc(p.name)+'" data-name="'+p.id+'" aria-label="Nom" maxlength="16"><button class="ico" data-a="delp" data-v="'+p.id+'" aria-label="Retirer">×</button></div>').join('')+'</div><form class="row" id="addp"><input id="pname" placeholder="Prénom" maxlength="16" autocomplete="off" aria-label="Prénom du joueur"><button class="ico" aria-label="Ajouter">+</button></form><p class="hint">'+(S.players.length<3?'Ajoute au moins 3 joueurs (2 suffisent pour Imposteur… mais c\'est mieux à 3).':S.players.length+' joueurs prêts.')+'</p><div class="grow"></div><button class="btn" data-a="go" data-v="modes" '+(S.players.length<3?'disabled':'')+'>Choisir un mode</button>',
+modes:()=>top('Nouvelle partie','players')+'<div class="modes">'+MODES.map(m=>'<button class="mode" style="background:'+m.c+'" data-a="mode" data-v="'+m.k+'"><svg viewBox="0 0 100 100">'+SHAPES[m.shape]+'</svg><i>'+m.min+'+ joueurs</i><b>'+m.n+'</b><small>'+m.d+'</small></button>').join('')+'</div><div class="opt"><span>Nombre de manches</span><select id="nr">'+[5,8,12,20].map(n=>'<option'+(n===S.nRounds?' selected':'')+'>'+n+'</option>').join('')+'</select></div>',
+dep:()=>{
+ const m=S.mode,p=S.players[S.dep],mine=S.items.filter(i=>i.owner===p.id);
+ const cats=m.cats.length>1?'<div class="chips">'+m.cats.map(c=>'<button class="chip" data-a="cat" data-v="'+c+'" aria-pressed="'+(S.depCat===c)+'">'+CATS[c].l+'</button>').join('')+'</div>':'';
+ return top(m.n+' · dépôt secret')+'<div class="card"><div style="display:flex;align-items:center;gap:10px">'+av(p)+'<b style="font-size:20px">'+esc(p.name)+', à toi, en secret</b></div><p>Ajoute 2 à 4 vidéos que tu as '+(m.k==='repost'?'repostées':m.k==='fav'?'mises en favori':'likées')+'. Personne ne regarde !</p>'+cats+
+ '<label class="upl" for="file">+ Une vidéo ou capture de ta galerie</label><form class="row" id="addl" style="margin-top:8px"><input id="lnk" type="url" inputmode="url" placeholder="ou colle un lien TikTok / Insta" aria-label="Lien de la vidéo"><button class="ico" aria-label="Ajouter le lien">+</button></form>'+
+ '<div class="items">'+mine.map(i=>'<div class="it"><span>'+(i.kind==='file'?(i.type==='video'?'Vidéo · ':'Image · '):'Lien · ')+esc(i.label)+' · '+CATS[i.cat].l+'</span><button data-a="deli" data-v="'+i.id+'" aria-label="Retirer">×</button></div>').join('')+'</div></div>'+
+ '<p class="hint">Astuce : dans ton profil, onglet des vidéos likées → Partager → Copier le lien. Ou fais un enregistrement d\'écran.</p><div class="grow"></div><button class="btn" data-a="depnext">'+(S.dep<S.players.length-1?'C\'est bon, passe à '+esc(S.players[S.dep+1].name):'Tout le monde a déposé, on joue !')+'</button>';
+},
+hand:()=>'<div class="hand"><p style="font-weight:800">Passe le téléphone à</p>'+av(S.handTo,true).replace('class="av xl"','class="av xl" style="margin:0 auto;background:'+S.handTo.color+'"')+'<p class="big">'+esc(S.handTo.name)+'</p></div><button class="btn" data-a="'+S.handNext+'">C\'est moi, je suis prêt·e</button>',
+show:()=>{
+ const it=S.rounds[S.r];
+ let media=it.kind==='file'?(it.type==='video'?'<video src="'+it.url+'" autoplay loop playsinline controls></video>':'<img src="'+it.url+'" alt="Contenu à deviner">'):'<div class="lnk"><p class="big" style="font-size:26px">Regardez la vidéo tous ensemble</p><a href="'+esc(it.url)+'" target="_blank" rel="noopener">Ouvrir la vidéo</a><p style="font-size:13px;opacity:.8;word-break:break-all">'+esc(it.label)+'</p></div>';
+ return top(S.mode.n,'modes')+'<div class="stage"><span class="pill">Manche '+(S.r+1)+'/'+S.rounds.length+'</span>'+media+'</div><h2 style="margin-top:16px">Qui '+CATS[it.cat].v.toLowerCase().replace('a ','l\'a ').replace('l\'a mis','l\'a mis')+' ?</h2><button class="btn hot" data-a="startvote">Passer au vote</button>';
+},
+vote:()=>{
+ const voter=S.voters[S.vi];
+ return top('Vote '+(S.vi+1)+'/'+S.voters.length,'modes')+'<div style="display:flex;align-items:center;justify-content:center;gap:10px">'+av(voter)+'<b style="font-size:20px">'+esc(voter.name)+', vote en secret</b></div><h2 style="margin-top:12px">'+(S.mode.k==='qdn'?esc(S.qdn):'Qui a fait ça ?')+'</h2><div class="vgrid">'+S.players.filter(p=>S.mode.k==='qdn'||p.id!==voter.id).map(p=>'<button class="vt" data-a="pick" data-v="'+p.id+'" aria-pressed="'+(S.pick===p.id)+'">'+av(p)+'<span>'+esc(p.name)+'</span></button>').join('')+'</div><div class="grow"></div><button class="btn" data-a="confirm" '+(S.pick?'':'disabled')+'>Confirmer ton choix</button>';
+},
+reveal:()=>{
+ const it=S.rounds[S.r],o=P(it.owner),mark={};
+ S.voters.forEach(v=>mark[v.id]=S.votes[v.id]===o.id);
+ const found=S.voters.filter(v=>mark[v.id]).length;
+ return '<div class="reveal">'+av(o,true)+'<h2>'+esc(o.name.toUpperCase())+' '+CATS[it.cat].v+'</h2><p style="font-weight:800;margin-top:8px">'+(found===0?'Personne n\'a trouvé ! +'+30*S.voters.length+' pour '+esc(o.name):found===S.voters.length?'Tout le monde a trouvé, trop facile.':found+' sur '+S.voters.length+' ont trouvé.')+'</p></div>'+boardHtml(mark)+'<div class="grow"></div><button class="btn" data-a="nextround">'+(S.r<S.rounds.length-1?'Vidéo suivante':'Voir le classement final')+'</button>';
+},
+end:()=>{
+ const r=ranking(),pod=[r[1],r[0],r[2]],h=[90,130,64];
+ return '<h2 style="margin-top:4vh">Classement final</h2><div class="podium">'+pod.map((p,i)=>p?'<div>'+av(p).replace('class="av"','class="av" style="margin:0 auto;background:'+p.color+';width:'+(i===1?64:52)+'px;height:'+(i===1?64:52)+'px"')+'<div style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap">'+esc(p.name)+'</div><div class="blk" style="height:'+h[i]+'px">'+(i===1?1:i===0?2:3)+'</div></div>':'<div></div>').join('')+'</div>'+boardHtml()+'<div class="grow"></div><button class="btn" data-a="replay">Rejouer ce mode</button><button class="btn alt" data-a="go" data-v="modes">Changer de mode</button>';
+},
+impdeal:()=>{
+ const I=S.imp,p=S.players[I.i],isImp=p.id===I.imp;
+ return I.seen?'<div class="card secret">'+(isImp?'<p style="font-weight:800">Tu es</p><p class="big" style="color:#e63b2e;font-size:clamp(26px,8.5vw,40px);word-break:normal">L\'IMPOSTEUR</p><p>'+(S.clue?'Indice : le thème est <b>'+esc(I.cat)+'</b>. ':'')+'Bluffe, écoute les autres, devine le mot.</p>':'<p style="font-weight:800">Ton mot secret</p><p class="big">'+esc(I.word)+'</p><p>Thème : '+esc(I.cat)+'. Décris-le sans être trop clair : un imposteur se cache parmi vous.</p>')+'</div><div class="grow"></div><button class="btn" data-a="impnext">J\'ai vu, je cache et je passe</button>'
+ :'<div class="hand"><p style="font-weight:800">Passe le téléphone à</p>'+av(p,true).replace('class="av xl"','class="av xl" style="margin:0 auto;background:'+p.color+'"')+'<p class="big">'+esc(p.name)+'</p></div><button class="btn" data-a="impsee">Voir mon rôle</button>';
+},
+imptalk:()=>top('Imposteur','modes')+'<div class="card" style="text-align:center"><p style="font-weight:800">Chacun dit un mot, à tour de rôle. On commence par</p><p class="big" style="font-size:32px">'+esc(P(S.imp.first).name)+'</p></div><div class="timer" id="tm">'+fmtT(S.imp.left)+'</div><div class="row"><button class="btn alt" data-a="tplus" style="margin-top:0">+30 s</button><button class="btn alt" data-a="tpause" style="margin-top:0">'+(S.imp.run?'Pause':'Reprendre')+'</button></div><div class="grow"></div><button class="btn hot" data-a="impvote">On vote !</button>',
+impvote:()=>top('Imposteur','modes')+'<h2>Qui est l\'imposteur ?</h2><p class="hint">Mettez-vous d\'accord, puis touchez l\'accusé·e.</p><div class="vgrid">'+S.players.map(p=>'<button class="vt" data-a="accuse" data-v="'+p.id+'">'+av(p)+'<span>'+esc(p.name)+'</span></button>').join('')+'</div>',
+impres:()=>{const I=S.imp,o=P(I.imp),win=I.acc===I.imp;return '<div class="reveal">'+av(o,true)+'<h2>'+(win?'DÉMASQUÉ·E !':'RATÉ !')+'</h2><p style="font-weight:800;margin-top:8px">L\'imposteur était '+esc(o.name)+'. Le mot : <b>'+esc(I.word)+'</b>.</p><p>'+(win?'Chaque joueur honnête gagne 100 points.':esc(o.name)+' gagne 250 points. Vous avez accusé '+esc(P(I.acc).name)+'.')+'</p></div>'+boardHtml()+'<div class="grow"></div><button class="btn" data-a="impround">Nouvelle manche</button><button class="btn alt" data-a="go" data-v="modes">Changer de mode</button>'},
+qdnq:()=>top('Qui de nous','modes')+'<div class="card secret" style="background:#00b3c7;color:#fff"><p style="font-weight:800">Question '+(S.r+1)+'/'+S.rounds.length+'</p><p class="big" style="font-size:clamp(28px,8vw,40px)">'+esc(S.qdn)+'</p></div><p class="hint">Chacun vote en secret, puis on regarde le résultat.</p><div class="grow"></div><button class="btn hot" data-a="startvote">Passer au vote</button><button class="btn alt" data-a="qskip">Autre question</button>',
+qdnres:()=>{const t={};S.players.forEach(p=>t[p.id]=0);Object.values(S.votes).forEach(v=>t[v]++);const mx=Math.max(...Object.values(t));const r=[...S.players].sort((a,b)=>t[b.id]-t[a.id]);const win=r.filter(p=>t[p.id]===mx);return top('Qui de nous','modes')+'<div class="reveal">'+av(win[0],true)+'<h2>'+esc(win.map(p=>p.name).join(' et '))+'</h2><p style="font-weight:800">'+esc(S.qdn)+'</p></div>'+r.map(p=>'<div class="bar"><i style="width:'+(t[p.id]/S.players.length*100)+'%"></i><span><span>'+esc(p.name)+'</span><span>'+t[p.id]+' vote'+(t[p.id]>1?'s':'')+'</span></span></div>').join('')+'<div class="grow"></div><button class="btn" data-a="nextq">'+(S.r<S.rounds.length-1?'Question suivante':'Fin de la partie')+'</button>'}
+};
+const fmtT=s=>Math.floor(s/60)+':'+String(s%60).padStart(2,'0');
+
+function render(){app.innerHTML=V[S.screen]();const v=app.querySelector('video');if(v){v.muted=false;v.play().catch(()=>{v.muted=true;v.play().catch(()=>{})})}}
+
+function startMode(k){
+ S.mode=MODES.find(m=>m.k===k);resetScores();S.r=0;
+ if(k==='imp'){impRound();return}
+ if(k==='qdn'){S.rounds=shuffle(QDN).slice(0,S.nRounds);S.qdn=S.rounds[0];go('qdnq');return}
+ S.items.forEach(i=>i.url&&i.kind==='file'&&URL.revokeObjectURL(i.url));S.items=[];S.dep=0;S.depCat=S.mode.cats[0];
+ S.handTo=S.players[0];S.handNext='depgo';go('hand');
+}
+function startRounds(){
+ const pool=shuffle(S.items);
+ const out=[];while(pool.length&&out.length<S.nRounds){let i=pool.findIndex(x=>!out.length||x.owner!==out[out.length-1].owner);if(i<0)i=0;out.push(pool.splice(i,1)[0])}
+ S.rounds=out;S.r=0;go('show');
+}
+function impRound(){
+ const [word,cat]=pickOne(WORDS),imp=pickOne(S.players).id;
+ S.imp={word,cat,imp,i:0,seen:false,first:pickOne(S.players.filter(p=>p.id!==imp)).id,left:120,run:true,acc:null};go('impdeal');
+}
+function tick(){clearInterval(S.timer);S.timer=setInterval(()=>{if(!S.imp.run)return;S.imp.left=Math.max(0,S.imp.left-1);const t=document.getElementById('tm');if(t)t.textContent=fmtT(S.imp.left);if(!S.imp.left){clearInterval(S.timer);S.imp.run=false;render()}},1000)}
+
+function addItem(o){const p=S.players[S.dep];S.items.push(Object.assign({id:Math.random().toString(36).slice(2),owner:p.id,cat:S.depCat},o));render()}
+
+app.addEventListener('submit',e=>{
+ e.preventDefault();
+ if(e.target.id==='addp'){const n=document.getElementById('pname').value.trim();if(!n||S.players.length>=10)return;S.players.push({id:Math.random().toString(36).slice(2),name:n,color:COLORS[S.players.length%COLORS.length]});savePlayers();render();document.getElementById('pname').focus()}
+ if(e.target.id==='addl'){const u=document.getElementById('lnk').value.trim();if(!/^https?:\/\//i.test(u))return;let lab=u.replace(/^https?:\/\/(www\.|vm\.|m\.)?/,'').slice(0,40);addItem({kind:'link',url:u,label:lab})}
+});
+app.addEventListener('input',e=>{const id=e.target.dataset.name;if(id){P(id).name=e.target.value.trim()||'?';savePlayers()}});
+app.addEventListener('change',e=>{if(e.target.id==='nr')S.nRounds=+e.target.value});
+fileIn.addEventListener('change',()=>{for(const f of fileIn.files){const t=f.type.startsWith('video')?'video':f.type.startsWith('image')?'image':null;if(t)S.items.push({id:Math.random().toString(36).slice(2),owner:S.players[S.dep].id,cat:S.depCat,kind:'file',type:t,url:URL.createObjectURL(f),label:f.name.slice(0,30)})}fileIn.value='';render()});
+
+app.addEventListener('click',e=>{
+ const b=e.target.closest('[data-a]');if(!b||b.disabled)return;const a=b.dataset.a,v=b.dataset.v;
+ if(a==='go')go(v);
+ else if(a==='delp'){S.players=S.players.filter(p=>p.id!==v);savePlayers();render()}
+ else if(a==='mode')startMode(v);
+ else if(a==='cat'){S.depCat=v;render()}
+ else if(a==='deli'){const i=S.items.find(x=>x.id===v);if(i&&i.kind==='file')URL.revokeObjectURL(i.url);S.items=S.items.filter(x=>x.id!==v);render()}
+ else if(a==='depgo')go('dep');
+ else if(a==='depnext'){
+  if(S.dep<S.players.length-1){S.dep++;S.depCat=S.mode.cats[0];S.handTo=S.players[S.dep];S.handNext='depgo';go('hand')}
+  else if(S.items.length<2){alertBox('Il faut au moins 2 vidéos au total pour jouer.')}
+  else startRounds();
+ }
+ else if(a==='startvote'){
+  const own=S.mode.k==='qdn'?null:S.rounds[S.r].owner;
+  S.voters=S.players.filter(p=>p.id!==own);S.vi=0;S.votes={};S.pick=null;S.handTo=S.voters[0];S.handNext='votego';go('hand');
+ }
+ else if(a==='votego')go('vote');
+ else if(a==='pick'){S.pick=v;render()}
+ else if(a==='confirm'){
+  S.votes[S.voters[S.vi].id]=S.pick;S.pick=null;
+  if(S.vi<S.voters.length-1){S.vi++;S.handTo=S.voters[S.vi];S.handNext='votego';go('hand');return}
+  if(S.mode.k==='qdn'){go('qdnres');return}
+  const o=S.rounds[S.r].owner;let found=0;
+  S.voters.forEach(p=>{const s=S.scores[p.id];if(S.votes[p.id]===o){s.streak++;s.pts+=100+20*(s.streak-1);found++}else s.streak=0});
+  if(!found)S.scores[o].pts+=30*S.voters.length;
+  go('reveal');
+ }
+ else if(a==='nextround'){if(S.r<S.rounds.length-1){S.r++;go('show')}else go('end')}
+ else if(a==='replay')startMode(S.mode.k);
+ else if(a==='impsee'){S.imp.seen=true;render()}
+ else if(a==='impnext'){S.imp.seen=false;if(S.imp.i<S.players.length-1){S.imp.i++;render()}else{go('imptalk');tick()}}
+ else if(a==='tplus'){S.imp.left+=30;S.imp.run=true;render();tick()}
+ else if(a==='tpause'){S.imp.run=!S.imp.run;render();tick()}
+ else if(a==='impvote')go('impvote');
+ else if(a==='accuse'){S.imp.acc=v;if(v===S.imp.imp)S.players.forEach(p=>{if(p.id!==S.imp.imp)S.scores[p.id].pts+=100});else S.scores[S.imp.imp].pts+=250;go('impres')}
+ else if(a==='impround')impRound();
+ else if(a==='qskip'){S.qdn=pickOne(QDN.filter(q=>q!==S.qdn));S.rounds[S.r]=S.qdn;render()}
+ else if(a==='nextq'){if(S.r<S.rounds.length-1){S.r++;S.qdn=S.rounds[S.r];go('qdnq')}else go('modes')}
+ else if(a==='closebox')b.closest('.box').remove();
+});
+function alertBox(msg){const d=document.createElement('div');d.className='box';d.style.cssText='position:fixed;inset:0;background:rgba(0,0,0,.5);display:grid;place-items:center;padding:20px;z-index:9';d.innerHTML='<div class="card" style="max-width:360px;text-align:center"><p style="font-weight:800">'+esc(msg)+'</p><button class="btn" data-a="closebox">OK</button></div>';app.appendChild(d)}
+render();
+}
+</script>
+</body>
+</html>

@@ -1,0 +1,107 @@
+
+/* VOICE: loud, cheeky, party-at-the-kitchen-table; short shouted lines.
+   IDEA: a sticker sheet / party card deck: thick black outlines, offset shadows, slapped-on labels.
+   PICTURE: the game itself: big mode cards, the video stage, the vote grid, the reveal stamp.
+   COLOUR and TYPE: sun yellow ground, black ink, each mode its own flat colour; Dela Gothic One + Manrope.
+   LAYOUT: one phone-width column centred, sticky top bar, big thumb buttons at the bottom of each screen. */
+:root{color-scheme:light dark;--bg:light-dark(#ffd23f,#1a1608);--paper:light-dark(#fffbea,#26220f);--ink:light-dark(#111,#fff6d6);--line:light-dark(#111,#fff6d6);--mute:light-dark(#4a4430,#c9bf98);--sh:light-dark(#111,#000)}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.5 Manrope,system-ui,sans-serif;overflow-x:clip;min-height:100dvh}
+#app{max-width:520px;margin:0 auto;padding:16px 16px 40px;min-height:100dvh;display:flex;flex-direction:column}
+h1,h2,.big{font-family:"Dela Gothic One",Impact,sans-serif;font-weight:400;line-height:1.02;margin:0;text-wrap:balance}
+h1{font-size:clamp(40px,12vw,56px)}
+h2{font-size:clamp(28px,8vw,38px);text-align:center}
+p{margin:.4em 0}
+.top{display:flex;align-items:center;gap:10px;margin-bottom:14px}
+.top .t{flex:1;font-weight:800;text-align:center}
+.ico{width:44px;height:44px;border-radius:12px;border:2.5px solid var(--line);background:var(--paper);color:var(--ink);font:800 20px Manrope;cursor:pointer;display:grid;place-items:center}
+.card{background:var(--paper);border:3px solid var(--line);border-radius:20px;box-shadow:5px 5px 0 var(--sh);padding:18px}
+.btn{display:block;width:100%;min-height:56px;border:3px solid var(--line);border-radius:16px;background:#111;color:#ffd23f;font:400 19px "Dela Gothic One",sans-serif;cursor:pointer;box-shadow:4px 4px 0 var(--sh);margin-top:12px;transition:transform .08s}
+.btn:active{transform:translate(3px,3px);box-shadow:1px 1px 0 var(--sh)}
+.btn.alt{background:var(--paper);color:var(--ink)}
+.btn.hot{background:#ff3d7f;color:#fff}
+.btn:disabled{opacity:.45;cursor:not-allowed}
+button:focus-visible,input:focus-visible,a:focus-visible,select:focus-visible{outline:3px solid #2d6cff;outline-offset:3px}
+.grow{flex:1}
+.logo{margin:6vh 0 10px;text-align:center}
+.logo .stamp{display:inline-block;background:#111;color:#ffd23f;border:3px solid var(--line);padding:14px 22px 18px;border-radius:22px;transform:rotate(-3deg);box-shadow:6px 6px 0 #ff3d7f}
+.logo .stamp h1{white-space:nowrap;font-size:clamp(34px,11vw,52px)}
+.logo .stamp span{display:block;font-size:15px;color:#fff;letter-spacing:.02em;margin-top:6px;font-family:Manrope;font-weight:800}
+.tag{text-align:center;font-weight:700;max-width:34ch;margin:18px auto}
+.free{display:inline-block;background:#19c37d;color:#fff;border:2.5px solid var(--line);border-radius:999px;padding:4px 12px;font-weight:800;font-size:14px;transform:rotate(2deg)}
+.players{display:grid;gap:8px;margin:12px 0}
+.pl{display:flex;align-items:center;gap:10px;background:var(--paper);border:2.5px solid var(--line);border-radius:14px;padding:6px 8px}
+.pl input{flex:1;border:0;background:none;color:var(--ink);font:700 17px Manrope;min-height:40px}
+.av{flex:none;width:40px;height:40px;border-radius:50%;border:2.5px solid var(--line);display:grid;place-items:center;font:400 18px "Dela Gothic One";color:#fff}
+.av.xl{width:120px;height:120px;font-size:54px;border-width:4px;box-shadow:5px 5px 0 var(--sh)}
+.row{display:flex;gap:8px}
+.row input{flex:1;min-height:52px;border:3px solid var(--line);border-radius:14px;padding:0 14px;font:700 17px Manrope;background:var(--paper);color:var(--ink)}
+.row .ico{width:56px;height:56px;background:#111;color:#ffd23f}
+.modes{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px}
+.mode{position:relative;aspect-ratio:1/1.05;border:3px solid var(--line);border-radius:20px;box-shadow:4px 4px 0 var(--sh);color:#fff;padding:12px;text-align:left;cursor:pointer;display:flex;flex-direction:column;justify-content:flex-end;overflow:hidden;font:inherit}
+.mode b{font:400 clamp(20px,6vw,26px)/1 "Dela Gothic One";position:relative}
+.mode small{position:relative;font-weight:700;font-size:13px;opacity:.95;margin-top:6px}
+.mode i{position:absolute;top:10px;right:10px;font-style:normal;font-size:12px;font-weight:800;background:rgba(0,0,0,.35);border-radius:999px;padding:2px 9px}
+.mode svg{position:absolute;top:-6%;left:-6%;width:70%;opacity:.28}
+.mode:disabled{filter:grayscale(.8);opacity:.6}
+.hint{font-size:14px;color:var(--mute);text-align:center;margin:10px 0}
+.chips{display:flex;flex-wrap:wrap;gap:6px;margin:8px 0}
+.chip{min-height:40px;padding:6px 12px;border:2.5px solid var(--line);border-radius:999px;background:var(--paper);color:var(--ink);font:800 14px Manrope;cursor:pointer}
+.chip[aria-pressed=true]{background:#111;color:#ffd23f}
+.items{display:grid;gap:6px;margin-top:10px}
+.it{display:flex;align-items:center;gap:8px;font-size:14px;font-weight:700;background:var(--bg);border:2px solid var(--line);border-radius:10px;padding:6px 8px}
+.it span{flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.it button{border:0;background:none;color:var(--ink);font:800 18px Manrope;cursor:pointer;min-width:36px;min-height:36px}
+.upl{display:flex;align-items:center;justify-content:center;min-height:56px;border:3px dashed var(--line);border-radius:14px;font-weight:800;cursor:pointer;margin-top:10px;text-align:center;padding:8px}
+.stage{position:relative;border:3px solid var(--line);border-radius:24px;overflow:hidden;box-shadow:6px 6px 0 var(--sh);background:#111;aspect-ratio:9/14;max-height:62dvh;margin:0 auto;width:100%}
+.stage video,.stage img{width:100%;height:100%;object-fit:contain;display:block;background:#000}
+.stage .lnk{position:absolute;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:16px;padding:24px;text-align:center;color:#fff}
+.stage .lnk a{background:#ffd23f;color:#111;border:3px solid #fff;border-radius:16px;padding:14px 20px;font:400 18px "Dela Gothic One";text-decoration:none}
+.pill{position:absolute;top:12px;left:12px;background:rgba(0,0,0,.55);color:#fff;font-weight:800;font-size:14px;padding:6px 12px;border-radius:999px;z-index:2}
+.vgrid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:10px;margin-top:14px}
+.vt{border:3px solid var(--line);border-radius:16px;background:var(--paper);color:var(--ink);padding:12px 6px;display:flex;flex-direction:column;align-items:center;gap:6px;font:800 15px Manrope;cursor:pointer;min-height:96px;overflow:hidden}
+.vt span{max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.vt[aria-pressed=true]{background:#111;color:#ffd23f;transform:rotate(-2deg);box-shadow:4px 4px 0 #ff3d7f}
+.reveal{text-align:center;margin-top:3vh}
+.reveal .av{margin:0 auto 18px;animation:pop .5s cubic-bezier(.2,1.6,.4,1)}
+@keyframes pop{from{transform:scale(.2) rotate(-30deg)}to{transform:none}}
+.board{display:grid;gap:8px;margin-top:18px}
+.bl{display:flex;align-items:center;gap:10px;background:var(--paper);border:3px solid var(--line);border-radius:14px;padding:10px 12px;font-weight:800}
+.bl .n{font:400 22px "Dela Gothic One";width:28px}
+.bl .nm{flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.bl .pts{font-variant-numeric:tabular-nums}
+.bl .st{font-size:13px;background:#ff7a00;color:#fff;border-radius:999px;padding:2px 8px;white-space:nowrap}
+.bl.ok{background:#19c37d;color:#fff}.bl.ko{opacity:.75}
+.hand{text-align:center;margin:auto 0}
+.hand .big{font-size:clamp(34px,10vw,48px);margin:16px 0}
+.secret{text-align:center;padding:34px 18px}
+.secret .big{font-size:clamp(34px,11vw,52px);margin:10px 0;word-break:break-word}
+.timer{font:400 clamp(64px,22vw,110px)/1 "Dela Gothic One";text-align:center;margin:20px 0;font-variant-numeric:tabular-nums}
+.bar{height:44px;border:3px solid var(--line);border-radius:12px;background:var(--paper);position:relative;overflow:hidden;margin-top:8px}
+.bar i{position:absolute;inset:0 auto 0 0;background:#00b3c7;transition:width .6s}
+.bar span{position:relative;display:flex;justify-content:space-between;align-items:center;height:100%;padding:0 12px;font-weight:800}
+.podium{display:flex;align-items:flex-end;justify-content:center;gap:8px;margin:26px 0 8px}
+.podium div{flex:1;max-width:130px;text-align:center;font-weight:800}
+.podium .blk{border:3px solid var(--line);border-bottom:0;border-radius:14px 14px 0 0;background:#111;color:#ffd23f;font:400 30px "Dela Gothic One";display:grid;place-items:center;margin-top:6px}
+.opt{display:flex;align-items:center;justify-content:space-between;gap:10px;font-weight:700;margin-top:10px}
+.opt select{min-height:44px;font:700 16px Manrope;border:2.5px solid var(--line);border-radius:12px;background:var(--paper);color:var(--ink);padding:0 10px}
+.note{font-size:13px;color:var(--mute);text-align:center;margin-top:18px}
+@media(prefers-reduced-motion:reduce){*{animation:none!important;transition:none!important}}
+
+.top .code{font:400 22px "Dela Gothic One";letter-spacing:.08em}
+.field{display:block;margin-top:12px;font-weight:800}
+.field input{display:block;width:100%;margin-top:6px;min-height:52px;border:3px solid var(--line);border-radius:14px;padding:0 14px;font:700 17px Manrope;background:var(--paper);color:var(--ink)}
+.tabs2{display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-bottom:6px}
+.err{background:#e63b2e;color:#fff;border:3px solid var(--line);border-radius:14px;padding:10px 14px;font-weight:800;margin-top:12px}
+.ok{background:#19c37d;color:#fff}
+.me{display:flex;align-items:center;gap:12px}
+.me b{font-size:20px}
+.tt{display:inline-flex;align-items:center;gap:6px;font-size:14px;font-weight:800;background:#111;color:#fff;border-radius:999px;padding:4px 12px;margin-top:4px}
+.bigcode{font:400 clamp(48px,16vw,72px)/1 "Dela Gothic One";letter-spacing:.1em;text-align:center;margin:6px 0}
+.av img{width:100%;height:100%;border-radius:50%;object-fit:cover}
+.av{overflow:hidden}
+.wait{text-align:center;font-weight:800;margin-top:14px}
+.stage iframe{width:100%;height:100%;border:0;background:#000}
+.linkbtn{background:none;border:0;color:var(--ink);font:800 15px Manrope;text-decoration:underline;cursor:pointer;min-height:44px;display:block;margin:10px auto 0}
+.small{font-size:13px;color:var(--mute)}
