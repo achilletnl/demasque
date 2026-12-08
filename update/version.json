@@ -1,7 +1,7 @@
 {
-  "versionCode": 3,
-  "versionName": "1.2",
-  "notes": "Test de la mise à jour dans l'app : si tu lis ce message, ça marche !",
-  "sha256": "b3e7f7f182294869d71a1c1493d7827fd2d929d98e574377bb85ca3ca1c63e73",
+  "versionCode": 4,
+  "versionName": "1.3",
+  "notes": "Correctif : création et arrivée dans une partie, couleurs des joueurs",
+  "sha256": "e7059e5dc260a3615c59ab7b0b4236863108b2a609e391a43d1d7386c5b84a9f",
   "apk": "https://achilletnl.github.io/demasque/update/Demasque.apk"
 }
