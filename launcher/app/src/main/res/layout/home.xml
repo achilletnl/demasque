@@ -1,0 +1,146 @@
+<?xml version="1.0" encoding="utf-8"?>
+<FrameLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:id="@+id/root"
+    android:layout_width="match_parent"
+    android:layout_height="match_parent"
+    android:fitsSystemWindows="true">
+
+    <!-- ===== Accueil ===== -->
+    <LinearLayout
+        android:id="@+id/home"
+        android:layout_width="match_parent"
+        android:layout_height="match_parent"
+        android:orientation="vertical"
+        android:paddingLeft="28dp"
+        android:paddingRight="28dp"
+        android:paddingTop="40dp"
+        android:paddingBottom="20dp">
+
+        <TextClock
+            android:id="@+id/clock"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:format12Hour="h:mm"
+            android:format24Hour="HH:mm"
+            android:fontFamily="sans-serif-thin"
+            android:textSize="76sp"
+            android:includeFontPadding="false"
+            android:textColor="@color/fg" />
+
+        <TextClock
+            android:id="@+id/date"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="4dp"
+            android:format12Hour="EEEE d MMMM"
+            android:format24Hour="EEEE d MMMM"
+            android:fontFamily="sans-serif-light"
+            android:textSize="17sp"
+            android:textColor="@color/dim" />
+
+        <TextView
+            android:id="@+id/stats"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="18dp"
+            android:fontFamily="sans-serif-medium"
+            android:letterSpacing="0.04"
+            android:textSize="13sp"
+            android:textColor="@color/accent" />
+
+        <ProgressBar
+            android:id="@+id/ramBar"
+            style="@android:style/Widget.Material.ProgressBar.Horizontal"
+            android:layout_width="140dp"
+            android:layout_height="3dp"
+            android:layout_marginTop="8dp"
+            android:max="100"
+            android:progressDrawable="@drawable/bar_bg" />
+
+        <!-- Favoris : texte seul, zéro icône chargée en mémoire -->
+        <LinearLayout
+            android:id="@+id/favs"
+            android:layout_width="match_parent"
+            android:layout_height="0dp"
+            android:layout_weight="1"
+            android:gravity="center_vertical"
+            android:orientation="vertical" />
+
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:orientation="horizontal">
+
+            <TextView android:id="@+id/btnEco"  style="@style/Pill" android:text="Éco" />
+            <TextView android:id="@+id/btnBoost" style="@style/Pill" android:text="Boost" />
+            <TextView android:id="@+id/btnGame" style="@style/Pill" android:text="Jeu" />
+        </LinearLayout>
+
+        <TextView
+            android:id="@+id/hint"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="14dp"
+            android:gravity="center"
+            android:text="︿  glisser vers le haut pour les applis"
+            android:textSize="11sp"
+            android:textColor="@color/dim" />
+    </LinearLayout>
+
+    <!-- ===== Tiroir d'applis / liste des jeux ===== -->
+    <LinearLayout
+        android:id="@+id/drawer"
+        android:layout_width="match_parent"
+        android:layout_height="match_parent"
+        android:background="@color/bg"
+        android:orientation="vertical"
+        android:paddingLeft="20dp"
+        android:paddingRight="20dp"
+        android:paddingTop="20dp"
+        android:visibility="gone">
+
+        <TextView
+            android:id="@+id/drawerTitle"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:paddingLeft="8dp"
+            android:fontFamily="sans-serif-light"
+            android:textSize="26sp"
+            android:textColor="@color/fg" />
+
+        <TextView
+            android:id="@+id/drawerSub"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:paddingLeft="8dp"
+            android:layout_marginTop="2dp"
+            android:textSize="12sp"
+            android:textColor="@color/dim" />
+
+        <EditText
+            android:id="@+id/search"
+            android:layout_width="match_parent"
+            android:layout_height="48dp"
+            android:layout_marginTop="14dp"
+            android:layout_marginBottom="8dp"
+            android:background="@drawable/field"
+            android:hint="Rechercher"
+            android:imeOptions="actionGo"
+            android:inputType="text|textNoSuggestions"
+            android:paddingLeft="18dp"
+            android:paddingRight="18dp"
+            android:singleLine="true"
+            android:textColor="@color/fg"
+            android:textColorHint="@color/dim"
+            android:textSize="15sp" />
+
+        <ListView
+            android:id="@+id/list"
+            android:layout_width="match_parent"
+            android:layout_height="match_parent"
+            android:divider="@null"
+            android:fastScrollEnabled="true"
+            android:scrollbars="none"
+            android:overScrollMode="never" />
+    </LinearLayout>
+</FrameLayout>
