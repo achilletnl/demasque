@@ -100,6 +100,14 @@ struct Touch {
     scroll0: f32,
 }
 
+/// Lancement d'app animé : une goutte de verre grossit depuis l'icône.
+struct Launching {
+    key: String,
+    rect: [f32; 4],
+    t0: f32,
+    fired: bool,
+}
+
 struct AppEntry {
     key: String,
     pkg: String,
@@ -157,6 +165,18 @@ pub struct Ui {
     hits: Vec<([f32; 4], Target)>,
     lib: LibLayout,
     press_amt: f32,
+    press_v: f32,
+    /// Gouttes : x, y, instant de départ, force.
+    ripples: Vec<[f32; 4]>,
+    /// Agitation du liquide (monte au toucher, retombe doucement).
+    agitation: f32,
+    launching: Option<Launching>,
+    appear_t0: f32,
+    lib_t0: f32,
+    from_pill: bool,
+    pill_rect: [f32; 4],
+    pull: f32,
+    tilt: (f32, f32),
     start: Instant,
     wall_time: f32,
     awake_until: f32,
@@ -228,6 +248,18 @@ fn ease_out(t: f32) -> f32 {
     1.0 - (1.0 - t).powi(3)
 }
 
+/// Courbe avec léger dépassement (effet ressort).
+fn ease_out_back(t: f32) -> f32 {
+    let t = t.clamp(0.0, 1.0);
+    let (c1, c3) = (1.70158, 2.70158);
+    1.0 + c3 * (t - 1.0).powi(3) + c1 * (t - 1.0).powi(2)
+}
+
+fn ease_in_out(t: f32) -> f32 {
+    let t = t.clamp(0.0, 1.0);
+    if t < 0.5 { 4.0 * t * t * t } else { 1.0 - (-2.0 * t + 2.0).powi(3) * 0.5 }
+}
+
 fn lerp(a: f32, b: f32, t: f32) -> f32 {
     a + (b - a) * t
 }
@@ -277,6 +309,16 @@ impl Ui {
             hits: vec![],
             lib: LibLayout::default(),
             press_amt: 0.0,
+            press_v: 0.0,
+            ripples: vec![],
+            agitation: 0.0,
+            launching: None,
+            appear_t0: 0.0,
+            lib_t0: -10.0,
+            from_pill: false,
+            pill_rect: [0.0; 4],
+            pull: 0.0,
+            tilt: (0.0, 0.6),
             start: Instant::now(),
             wall_time: 0.0,
             awake_until: 4.0,
@@ -493,11 +535,40 @@ impl Ui {
             self.launched = true;
             self.save_cfg();
         } else {
+            self.launching = None;
             self.toast("Impossible d'ouvrir cette app");
         }
     }
 
+    /// Lance l'app après l'animation de goutte qui envahit l'écran.
+    fn start_launch(&mut self, p: &dyn Platform, key: String, tg: Target) {
+        let now = self.now();
+        let rect = self
+            .icon_rects
+            .iter()
+            .rev()
+            .find(|(t, _)| *t == tg)
+            .map(|(_, r)| *r)
+            .unwrap_or([self.touch.x - 30.0, self.touch.y - 30.0, 60.0, 60.0]);
+        self.add_ripple(rect[0] + rect[2] * 0.5, rect[1] + rect[3] * 0.5, 1.3);
+        p.haptic(10);
+        self.launching = Some(Launching { key, rect, t0: now, fired: false });
+        self.wake(3.0);
+    }
+
+    fn add_ripple(&mut self, x: f32, y: f32, strength: f32) {
+        let now = self.now();
+        if self.ripples.len() >= 6 {
+            self.ripples.remove(0);
+        }
+        self.ripples.push([x, y, now, strength]);
+        self.agitation = (self.agitation + 0.5 * strength).min(2.0);
+        self.wake(3.5);
+    }
+
     fn set_theme(&mut self, t: usize) {
+        let (cx, cy) = (self.w * 0.5, self.h * 0.45);
+        self.add_ripple(cx, cy, 2.0);
         self.theme = t % THEMES.len();
         self.save_cfg();
         self.toast(format!("Fond : {}", THEMES[self.theme].0));
@@ -556,12 +627,16 @@ impl Ui {
     }
 
     fn open_sheet(&mut self) {
+        if self.sheet_target < 1.0 {
+            self.lib_t0 = self.now();
+        }
         self.sheet_target = 1.0;
         self.wake(1.5);
     }
 
     fn close_sheet(&mut self, p: &dyn Platform) {
         self.sheet_target = 0.0;
+        self.from_pill = false;
         if self.search_on {
             self.search_on = false;
             p.show_keyboard(false);
@@ -619,8 +694,11 @@ impl Ui {
             }
         }
         self.menu = None;
+        self.launching = None;
         self.touch.down = false;
         self.battery_at = -100.0;
+        // Les icônes rebondissent en place au retour sur l'accueil.
+        self.appear_t0 = self.now();
         self.wake(3.0);
     }
 
@@ -648,7 +726,14 @@ impl Ui {
             || self.scroll < -0.5
             || self.scroll > self.max_scroll() + 0.5
             || self.menu.is_some()
-            || (self.press_amt > 0.002)
+            || self.press_amt.abs() > 0.002
+            || self.press_v.abs() > 0.01
+            || !self.ripples.is_empty()
+            || self.agitation > 0.02
+            || self.launching.is_some()
+            || now - self.appear_t0 < 1.3
+            || now - self.lib_t0 < 1.0
+            || self.pull > 0.005
             || now < self.awake_until
             || self.search_on
             || self.toast.is_some()
@@ -759,9 +844,43 @@ impl Ui {
         // Retour visuel de pression.
         let pressing = self.touch.down && !self.touch.moved && !self.touch.long_fired;
         let goal = if pressing { 1.0 } else { 0.0 };
-        self.press_amt += (goal - self.press_amt) * (1.0 - (-dt * 18.0).exp());
-        if self.press_amt < 0.002 {
+        // Ressort sous-amorti : pression « gélatineuse » qui rebondit au relâcher.
+        let (k, c) = (420.0f32, 2.0 * 420f32.sqrt() * 0.38);
+        for _ in 0..4 {
+            let a = k * (goal - self.press_amt) - c * self.press_v;
+            self.press_v += a * dt / 4.0;
+            self.press_amt += self.press_v * dt / 4.0;
+        }
+        if !pressing && self.press_amt.abs() < 0.002 && self.press_v.abs() < 0.01 {
             self.press_amt = 0.0;
+            self.press_v = 0.0;
+        }
+
+        // Gouttes, agitation du liquide, traction de la feuille.
+        self.ripples.retain(|r| now - r[2] < 3.0);
+        self.agitation *= (-dt * 1.1).exp();
+        self.agitation = (self.agitation + self.sheet_v.abs() * dt * 0.6 + self.scroll_v.abs() / self.h * dt * 0.8).min(2.0);
+        let pull_goal = if self.touch.drag == Drag::Sheet { 1.0 } else { 0.0 };
+        self.pull += (pull_goal - self.pull) * (1.0 - (-dt * 10.0).exp());
+
+        // Inclinaison du téléphone (lissée).
+        let (tx, ty) = p.tilt();
+        let (ox, oy) = self.tilt;
+        self.tilt = (ox + (tx - ox) * (1.0 - (-dt * 6.0).exp()), oy + (ty - oy) * (1.0 - (-dt * 6.0).exp()));
+        if (tx - ox).abs() + (ty - oy).abs() > 0.03 {
+            self.wake(1.5);
+        }
+
+        // Lancement différé après l'animation.
+        if let Some(l) = &mut self.launching {
+            let age = now - l.t0;
+            if !l.fired && age > 0.32 {
+                l.fired = true;
+                let key = l.key.clone();
+                self.launch(p, &key);
+            } else if age > 2.2 {
+                self.launching = None;
+            }
         }
 
         // Appui long.
@@ -804,6 +923,10 @@ impl Ui {
     pub fn pointer_down(&mut self, id: i32, x: f32, y: f32) {
         let now = self.now();
         self.touch_down(id, x, y, now);
+        if self.launching.is_none() {
+            let bg = matches!(self.touch.target, Target::HomeBg | Target::LibBg);
+            self.add_ripple(x, y, if bg { 1.0 } else { 0.55 });
+        }
         self.wake(4.0);
     }
 
@@ -1056,14 +1179,15 @@ impl Ui {
         match t {
             Target::Fav(i) => {
                 if let Some(k) = self.favorites.get(i).cloned() {
-                    self.launch(p, &k);
+                    self.start_launch(p, k, t);
                 }
             }
             Target::LibApp(i) => {
                 let k = self.apps[i].key.clone();
-                self.launch(p, &k);
+                self.start_launch(p, k, t);
             }
             Target::SearchPill => {
+                self.from_pill = true;
                 self.open_sheet();
                 self.search_on = true;
                 p.show_keyboard(true);
@@ -1138,13 +1262,24 @@ impl Ui {
         self.lib = self.compute_lib();
         let p = self.sheet.clamp(0.0, 1.0);
         r.dp = self.dp;
-        // La lumière tourne doucement : les reflets « vivent » comme sur iOS.
-        let th = 0.55 + 0.25 * (self.wall_time * 0.35).sin() - 0.4 * p;
-        r.light_dir = [-th.sin(), th.cos()];
+        // La lumière suit l'inclinaison du téléphone et respire doucement.
+        let (tx, ty) = self.tilt;
+        let th = 0.55 + 0.18 * (self.wall_time * 0.35).sin() - 0.4 * p + tx * 0.9;
+        r.light_dir = [-th.sin(), th.cos() + (ty - 0.6) * 0.5];
+        r.time = self.wall_time;
+        r.tilt = [tx, ty - 0.6];
+        r.parallax = [tx * 0.012, (ty - 0.6) * 0.010];
+        r.wave_gain = 1.0 + 2.2 * self.agitation;
+        let now = self.now();
+        r.ripples = [[0.0; 4]; 6];
+        for (i, rp) in self.ripples.iter().enumerate().take(6) {
+            r.ripples[i] = [rp[0], rp[1], now - rp[2], rp[3]];
+        }
         r.begin_frame(1.0);
         self.draw_home(r, t, p);
         self.draw_library(r, t, p);
         self.draw_menu(r, t);
+        self.draw_launch(r, t);
         self.draw_toast(r, t);
         r.end_frame();
     }
@@ -1152,6 +1287,12 @@ impl Ui {
     fn accent(&self) -> Rgba {
         let c = self.colors[4];
         [c[0], c[1], c[2], 1.0]
+    }
+
+    /// Apparition en cascade : (échelle, opacité) pour un élément retardé de `delay` s.
+    fn appear(&self, t0: f32, delay: f32, dur: f32) -> (f32, f32) {
+        let t = ((self.now() - t0 - delay) / dur).clamp(0.0, 1.0);
+        (0.55 + 0.45 * ease_out_back(t), (t * 2.5).min(1.0))
     }
 
     fn press_of(&self, tg: Target) -> f32 {
@@ -1208,9 +1349,14 @@ impl Ui {
         let wx1 = w * 0.5 + gap * 0.5;
         let wy = self.top + 14.0 * dp;
         let wrad = 28.0 * dp;
-        for (x, tg) in [(wx0, Target::Clock), (wx1, Target::DateWidget)] {
+        let home_xf = r.xf;
+        let lt = local_time();
+        for (wi, (x, tg)) in [(wx0, Target::Clock), (wx1, Target::DateWidget)].into_iter().enumerate() {
+            let (asc, aal) = self.appear(self.appear_t0, wi as f32 * 0.06, 0.6);
+            r.xf = Xform { s: sc * asc, cx: x + ws * 0.5, cy: wy + ws * 0.5, tx: home_xf.tx, ty: 0.0 };
+            r.alpha = aal;
             let pa = self.press_of(tg);
-            let grow = 1.0 + 0.03 * pa;
+            let grow = 1.0 + 0.04 * pa;
             let (gx, gy, gs) = (x - ws * (grow - 1.0) * 0.5, wy - ws * (grow - 1.0) * 0.5, ws * grow);
             r.shadow(gx, gy + 10.0 * dp, gs, gs, wrad, 26.0 * dp, [0.0, 0.0, 0.0, 0.22]);
             let mut g = Glass::new(gx, gy, gs, gs, wrad, dp);
@@ -1222,10 +1368,14 @@ impl Ui {
             if interactive {
                 self.hits.push(([x, wy, ws, ws], tg));
             }
+            if wi == 0 {
+                self.draw_clock(r, wx0 + ws * 0.5, wy + ws * 0.5, ws * 0.40, &lt);
+            } else {
+                self.draw_date(r, t, wx1, wy, ws, &lt);
+            }
         }
-        let lt = local_time();
-        self.draw_clock(r, wx0 + ws * 0.5, wy + ws * 0.5, ws * 0.40, &lt);
-        self.draw_date(r, t, wx1, wy, ws, &lt);
+        r.xf = home_xf;
+        r.alpha = 1.0;
 
         // --- Géométrie dock / recherche ------------------------------------
         let dock_h = 96.0 * dp;
@@ -1266,12 +1416,15 @@ impl Ui {
             }
             let x = gx0 + col as f32 * cw;
             let y = gy0 + row as f32 * ch;
-            let sz = isz * (1.0 - 0.1 * self.press_of(Target::Fav(fi)));
+            let (asc, aal) = self.appear(self.appear_t0, 0.10 + n as f32 * 0.03, 0.55);
+            r.alpha = aal;
+            let sz = isz * (1.0 - 0.12 * self.press_of(Target::Fav(fi))) * asc;
             let ix = x + cw * 0.5 - sz * 0.5;
             let iy = y + 4.0 * dp + (isz - sz) * 0.5;
             self.draw_icon(r, t, ai, ix, iy, sz, Some(Target::Fav(fi)));
             let label = t.ellipsize(&self.apps[ai].label, lfs, MEDIUM, cw - 8.0 * dp);
             t.draw_shadowed(r, &label, x + cw * 0.5, y + 4.0 * dp + isz + 7.0 * dp, lfs, MEDIUM, WHITE, dp);
+            r.alpha = 1.0;
             if interactive {
                 self.hits.push(([x, y, cw, ch], Target::Fav(fi)));
             }
@@ -1282,7 +1435,12 @@ impl Ui {
         let fs = (15.0 * dp).round();
         let pill_w = t.measure(label, fs, MEDIUM) + 62.0 * dp;
         let pill_x = w * 0.5 - pill_w * 0.5;
+        self.pill_rect = [pill_x, pill_y, pill_w, pill_h];
+        let morphing = self.from_pill && (self.sheet > 0.001 || self.sheet_target > 0.0);
         let pa = self.press_of(Target::SearchPill);
+        let (asc, aal) = self.appear(self.appear_t0, 0.2, 0.6);
+        r.xf = Xform { s: sc * asc, cx: w * 0.5, cy: pill_y + pill_h * 0.5, tx: home_xf.tx, ty: 0.0 };
+        r.alpha = if morphing { 0.0 } else { aal };
         r.shadow(pill_x, pill_y + 5.0 * dp, pill_w, pill_h, pill_h * 0.5, 14.0 * dp, [0.0, 0.0, 0.0, 0.18]);
         let mut g = Glass::new(pill_x, pill_y, pill_w, pill_h, pill_h * 0.5, dp);
         g.bezel = 14.0 * dp;
@@ -1292,30 +1450,52 @@ impl Ui {
         r.glass(&g);
         self.magnifier(r, pill_x + 20.0 * dp, pill_y + pill_h * 0.5 - 8.0 * dp, 1.0, WHITE);
         t.draw(r, label, pill_x + 44.0 * dp, pill_y + pill_h * 0.5 - fs * 0.62, fs, MEDIUM, WHITE);
+        r.xf = home_xf;
+        r.alpha = 1.0;
         if interactive {
             self.hits.push(([pill_x - 10.0 * dp, pill_y - 6.0 * dp, pill_w + 20.0 * dp, pill_h + 12.0 * dp], Target::SearchPill));
         }
 
         // --- Dock ------------------------------------------------------------
+        let dock: Vec<(usize, usize)> = favs.iter().take(DOCK).copied().collect();
+        let spacing = dock_w / DOCK as f32;
+        let start = dock_x + (dock_w - spacing * dock.len() as f32) * 0.5;
+        let (dsc, dal) = self.appear(self.appear_t0, 0.12, 0.7);
+        r.xf = Xform { s: sc * (0.85 + 0.15 * dsc), cx: w * 0.5, cy: dock_y + dock_h * 0.5, tx: home_xf.tx, ty: 0.0 };
+        r.alpha = dal;
         r.shadow(dock_x, dock_y + 12.0 * dp, dock_w, dock_h, 40.0 * dp, 30.0 * dp, [0.0, 0.0, 0.0, 0.25]);
         let mut g = Glass::new(dock_x, dock_y, dock_w, dock_h, 40.0 * dp, dp);
         g.bezel = 30.0 * dp;
         g.refract = 34.0 * dp;
         g.frost = 0.28;
         g.tint = [1.0, 1.0, 1.0, 0.05];
+        // Bulle de liquide qui sort du dock sous l'icône pressée.
+        for (k, (fi, _)) in dock.iter().enumerate() {
+            let pa = self.press_of(Target::Fav(*fi)).max(0.0);
+            if pa > 0.01 {
+                let cx = start + spacing * (k as f32 + 0.5);
+                let d = isz + 16.0 * dp * pa;
+                let cy = dock_y + dock_h * 0.5 - 22.0 * dp * pa;
+                g.blob = Some([cx - d * 0.5, cy - d * 0.5, d, d, d * 0.5, 22.0 * dp]);
+                g.refract += 10.0 * dp * pa;
+            }
+        }
         r.glass(&g);
-        let dock: Vec<(usize, usize)> = favs.iter().take(DOCK).copied().collect();
-        let spacing = dock_w / DOCK as f32;
-        let start = dock_x + (dock_w - spacing * dock.len() as f32) * 0.5;
+        r.alpha = 1.0;
         for (k, (fi, ai)) in dock.into_iter().enumerate() {
             let cx = start + spacing * (k as f32 + 0.5);
-            let cy = dock_y + dock_h * 0.5;
-            let sz = isz * (1.0 - 0.1 * self.press_of(Target::Fav(fi)));
+            let pa = self.press_of(Target::Fav(fi));
+            let cy = dock_y + dock_h * 0.5 - 22.0 * dp * pa.max(0.0);
+            let (asc, aal) = self.appear(self.appear_t0, 0.2 + k as f32 * 0.05, 0.55);
+            r.alpha = aal;
+            let sz = isz * (1.0 + 0.06 * pa) * asc;
             self.draw_icon(r, t, ai, cx - sz * 0.5, cy - sz * 0.5, sz, Some(Target::Fav(fi)));
+            r.alpha = 1.0;
             if interactive {
                 self.hits.push(([cx - spacing * 0.5, dock_y, spacing, dock_h], Target::Fav(fi)));
             }
         }
+        r.xf = home_xf;
 
         r.alpha = 1.0;
         r.xf = Xform::ID;
@@ -1451,6 +1631,14 @@ impl Ui {
         g.frost = 1.0;
         g.tint = [0.02, 0.02, 0.05, 0.30];
         g.alpha = (p * 3.0).min(1.0);
+        g.wave = 2.0 * dp;
+        // Le bord de la feuille est tiré par le doigt comme une goutte.
+        if self.pull > 0.01 {
+            let d = 90.0 * dp;
+            let bx = self.touch.x - d * 0.5;
+            let by = sy - 26.0 * dp * self.pull;
+            g.blob = Some([bx, by, d, d, d * 0.5, 50.0 * dp * self.pull]);
+        }
         r.glass(&g);
         if interactive {
             self.hits.push(([0.0, 0.0, w, h], Target::LibBg));
@@ -1463,11 +1651,17 @@ impl Ui {
         let isz = 60.0 * dp;
         let lfs = (12.0 * dp).round();
         let items = std::mem::take(&mut self.lib.items);
+        let lib_t0 = self.lib_t0;
         for it in &items {
-            let y = top + it.y - self.scroll;
-            if y > h || y + it.h < clip_top {
+            let y0 = top + it.y - self.scroll;
+            if y0 > h || y0 + it.h + 60.0 * dp < clip_top {
                 continue;
             }
+            // Cascade à l'ouverture : chaque ligne monte avec un petit rebond.
+            let delay = ((y0 - top) / h).clamp(0.0, 1.0) * 0.28;
+            let ta = ((self.now() - lib_t0 - delay) / 0.5).clamp(0.0, 1.0);
+            let y = y0 + (1.0 - ease_out_back(ta)) * 60.0 * dp;
+            r.alpha = (ta * 2.5).min(1.0);
             match &it.kind {
                 LibKind::Header(s) => {
                     t.draw(r, s, it.x + 8.0 * dp, y + 12.0 * dp, 22.0 * dp, BOLD, WHITE);
@@ -1481,11 +1675,12 @@ impl Ui {
                     let label = t.ellipsize(&self.apps[i].label, lfs, MEDIUM, it.w - 8.0 * dp);
                     t.draw_centered(r, &label, it.x + it.w * 0.5, y + 4.0 * dp + isz + 7.0 * dp, lfs, MEDIUM, [1.0, 1.0, 1.0, 0.95]);
                     if interactive && y + it.h > top {
-                        let y0 = y.max(top);
-                        self.hits.push(([it.x, y0, it.w, y + it.h - y0], Target::LibApp(i)));
+                        let yy = y.max(top);
+                        self.hits.push(([it.x, yy, it.w, y + it.h - yy], Target::LibApp(i)));
                     }
                 }
             }
+            r.alpha = 1.0;
         }
         self.lib.items = items;
         if self.search_on && !self.search.trim().is_empty() && self.lib.items.is_empty() {
@@ -1495,10 +1690,15 @@ impl Ui {
 
         // Barre de recherche en verre clair : les icônes se déforment dessous.
         r.capture();
-        let bx = 14.0 * dp;
-        let by = sy + self.top + 10.0 * dp;
-        let bw = w - 28.0 * dp;
-        let bh = 50.0 * dp;
+        let (fx, fy, fw, fh) = (14.0 * dp, sy + self.top + 10.0 * dp, w - 28.0 * dp, 50.0 * dp);
+        // Ouverte depuis la pilule : la pilule s'étire et devient la barre.
+        let (bx, by, bw, bh) = if self.from_pill {
+            let e = ease_out_back(p);
+            let pr = self.pill_rect;
+            (lerp(pr[0], fx, e), lerp(pr[1], fy, ease_out(p)), lerp(pr[2], fw, e).max(pr[3]), lerp(pr[3], fh, e))
+        } else {
+            (fx, fy, fw, fh)
+        };
         let mut sg = Glass::new(bx, by, bw, bh, bh * 0.5, dp);
         sg.bezel = 18.0 * dp;
         sg.refract = 20.0 * dp;
@@ -1589,16 +1789,15 @@ impl Ui {
         bg.alpha = a;
         r.glass(&bg);
 
-        // Icône soulevée.
+        // Icône soulevée (dessinée après le panneau, au-dessus du liquide).
         let mut anchor = [ax - 1.0, ay - 1.0, 2.0, 2.0];
-        if let Some((rc, ai)) = lift {
+        if let Some((rc, _)) = lift {
             let sz = rc[2] * (1.0 + 0.12 * a);
-            let (x, y) = (rc[0] + rc[2] * 0.5 - sz * 0.5, rc[1] + rc[3] * 0.5 - sz * 0.5);
-            self.draw_icon(r, t, ai, x, y, sz, None);
-            anchor = [x, y, sz, sz];
+            anchor = [rc[0] + rc[2] * 0.5 - sz * 0.5, rc[1] + rc[3] * 0.5 - sz * 0.5, sz, sz];
         }
 
-        // Panneau du menu.
+        // Panneau du menu : il « coule » hors de l'icône comme une goutte
+        // qui s'étire, puis se détache en gardant un pont liquide.
         r.capture();
         let mw = 250.0 * dp;
         let ih = 50.0 * dp;
@@ -1611,15 +1810,24 @@ impl Ui {
             oy = anchor[1];
         }
         y = y.max(self.top + 8.0 * dp);
-        r.xf = Xform { s: lerp(0.6, 1.0, a), cx: (anchor[0] + anchor[2] * 0.5).clamp(x, x + mw), cy: oy, tx: 0.0, ty: 0.0 };
-        r.alpha = a;
-        r.shadow(x, y + 12.0 * dp, mw, mh, 26.0 * dp, 30.0 * dp, [0.0, 0.0, 0.0, 0.35]);
-        let mut g = Glass::new(x, y, mw, mh, 26.0 * dp, dp);
+        let _ = oy;
+        let e = ease_out_back(m.t.clamp(0.0, 1.0));
+        let seed = if lift.is_some() { anchor } else { [ax - 20.0 * dp, ay - 20.0 * dp, 40.0 * dp, 40.0 * dp] };
+        let (px, py) = (lerp(seed[0], x, e), lerp(seed[1], y, e));
+        let (pw, ph) = (lerp(seed[2], mw, e).max(8.0 * dp), lerp(seed[3], mh, e).max(8.0 * dp));
+        let prad = lerp(seed[2] * 0.3, 26.0 * dp, a).min(ph * 0.5);
+        r.alpha = (a * 3.0).min(1.0);
+        r.shadow(px, py + 12.0 * dp, pw, ph, prad, 30.0 * dp, [0.0, 0.0, 0.0, 0.35 * a]);
+        let mut g = Glass::new(px, py, pw, ph, prad, dp);
         g.bezel = 20.0 * dp;
-        g.refract = 24.0 * dp;
+        g.refract = 24.0 * dp + 30.0 * dp * (1.0 - a);
         g.frost = 0.55;
         g.tint = [0.10, 0.10, 0.13, 0.50];
+        g.wave = 3.0 * dp;
+        // Pont liquide vers l'icône (ou une goutte au point touché).
+        g.blob = Some([seed[0], seed[1], seed[2], seed[3], seed[2] * 0.235, 34.0 * dp * (1.0 - a * 0.6)]);
         r.glass(&g);
+        r.alpha = ((a - 0.45) / 0.55).clamp(0.0, 1.0);
         let mut hits = vec![([0.0, 0.0, w, h], Target::MenuBg)];
         let pressed = if self.touch.down { self.touch.target } else { Target::None };
         for (i, (label, danger)) in labels.iter().enumerate() {
@@ -1634,11 +1842,38 @@ impl Ui {
             t.draw(r, label, x + 20.0 * dp, iy + ih * 0.5 - 10.5 * dp, 16.0 * dp, MEDIUM, col);
             hits.push(([x, iy, mw, ih], Target::MenuItem(i)));
         }
-        r.xf = Xform::ID;
         r.alpha = 1.0;
+        if let Some((_, ai)) = lift {
+            self.draw_icon(r, t, ai, anchor[0], anchor[1], anchor[2], None);
+        }
         if !closing {
             self.hits.extend(hits);
         }
+    }
+
+    /// Lancement d'une app : une goutte d'eau jaillit de l'icône et engloutit l'écran.
+    fn draw_launch(&mut self, r: &mut Renderer, t: &mut Text) {
+        let Some(l) = &self.launching else { return };
+        let (rc, key) = (l.rect, l.key.clone());
+        let k = ((self.now() - l.t0) / 0.42).clamp(0.0, 1.0);
+        let Some(ai) = self.apps.iter().position(|a| a.key == key) else { return };
+        let dp = self.dp;
+        let e = ease_in_out(k);
+        let (cx, cy) = (rc[0] + rc[2] * 0.5, rc[1] + rc[3] * 0.5);
+        let far = ((cx.max(self.w - cx)).powi(2) + (cy.max(self.h - cy)).powi(2)).sqrt();
+        let rad = lerp(rc[2] * 0.5, far + 40.0 * dp, e);
+        r.capture();
+        let mut g = Glass::new(cx - rad, cy - rad, rad * 2.0, rad * 2.0, rad, dp);
+        g.bezel = lerp(18.0 * dp, 110.0 * dp, e);
+        g.refract = lerp(26.0 * dp, 80.0 * dp, e);
+        g.frost = lerp(0.15, 1.0, e);
+        g.tint = [0.02, 0.02, 0.05, 0.50 * e];
+        g.wave = lerp(2.0 * dp, 6.0 * dp, (k * 2.0).min(1.0)) * (1.0 - e * 0.5);
+        r.glass(&g);
+        let sz = rc[2] * lerp(1.0, 1.9, e);
+        r.alpha = 1.0 - ((k - 0.35) / 0.65).clamp(0.0, 1.0);
+        self.draw_icon(r, t, ai, cx - sz * 0.5, cy - sz * 0.5, sz, None);
+        r.alpha = 1.0;
     }
 
     /// Notification brève en haut, façon île dynamique.

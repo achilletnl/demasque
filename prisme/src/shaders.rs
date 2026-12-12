@@ -62,17 +62,49 @@ void main() {
 }
 "#;
 
-/// Copie d'une texture plein écran (fond -> image principale), avec grain anti-banding.
+/// Ondes de surface partagées par le fond et le verre : jusqu'à 6 gouttes
+/// (x, y en repère GL, âge en s, force). Renvoie (déplacement xy, hauteur).
+pub const RIPPLE_GLSL: &str = r#"
+uniform vec4 u_rip[6];
+uniform float u_px;
+vec3 ripples(vec2 fc) {
+    vec3 acc = vec3(0.0);
+    for (int i = 0; i < 6; i++) {
+        vec4 r = u_rip[i];
+        if (r.w <= 0.0) continue;
+        vec2 d = fc - r.xy;
+        float dist = length(d) + 1e-3;
+        float front = r.z * 620.0 * u_px;
+        float x = dist - front;
+        float width = (60.0 + r.z * 90.0) * u_px;
+        float env = exp(-x * x / (width * width)) * exp(-r.z * 1.5) * r.w;
+        // Plusieurs crêtes derrière le front, comme une vraie goutte d'eau.
+        float h = sin(x / (11.0 * u_px)) * env;
+        acc.xy += d / dist * h * 9.0 * u_px;
+        acc.z += h;
+    }
+    return acc;
+}
+"#;
+
+/// Fond -> image principale : ondes au toucher, parallaxe selon l'inclinaison,
+/// grain anti-banding.
 pub const BLIT_FS: &str = r#"#version 300 es
 precision highp float;
 uniform sampler2D u_tex;
 uniform vec2 u_screen;
 uniform float u_dim;
+uniform vec2 u_par;
 out vec4 o;
+//RIPPLE
 float hash(vec2 p) { return fract(sin(dot(p, vec2(12.9898, 78.233))) * 43758.5453); }
 void main() {
-    vec2 uv = gl_FragCoord.xy / u_screen;
+    vec3 rp = ripples(gl_FragCoord.xy);
+    vec2 uv = (gl_FragCoord.xy + rp.xy) / u_screen;
+    uv = 0.5 + (uv - 0.5) * 0.965 + u_par;
     vec3 c = texture(u_tex, uv).rgb;
+    c *= 1.0 + rp.z * 0.10;
+    c += vec3(1.0) * max(rp.z, 0.0) * 0.05;
     c += (hash(gl_FragCoord.xy) - 0.5) / 255.0 * 2.0;
     c *= u_dim;
     o = vec4(c, 1.0);
@@ -125,12 +157,13 @@ void main() {
 }
 "#;
 
-/// « Liquid Glass » : la forme est un rectangle arrondi (SDF) vu comme une dalle
-/// de verre au bord bombé. Sur le biseau, la pente du profil circulaire dévie
-/// la lumière (réfraction forte près du bord, avec dispersion chromatique),
-/// le centre reste clair. Le contenu réfracté est la vraie image capturée
-/// derrière l'élément (nette, légèrement floue ou très floue selon u_frost).
-/// Un liseré spéculaire fin souligne le contour côté lumière et côté opposé.
+/// « Liquid Glass » : la forme est un rectangle arrondi (SDF), éventuellement
+/// fusionné à un second (union lisse : deux gouttes qui se rejoignent). Vue comme
+/// une dalle d'eau au bord bombé : sur le biseau, la pente du profil dévie la
+/// lumière (réfraction forte près du bord, dispersion chromatique) ; dans tout le
+/// volume, une houle lente et les ondes de toucher font onduler ce qu'on voit à
+/// travers, avec des scintillements. Le contenu réfracté est l'image réellement
+/// capturée derrière l'élément.
 pub const GLASS_FS: &str = r#"#version 300 es
 precision highp float;
 uniform sampler2D u_back;
@@ -140,20 +173,39 @@ uniform vec2 u_screen;
 uniform vec2 u_center;
 uniform vec2 u_half;
 uniform float u_radius;
+uniform vec4 u_b2;      // second rectangle : centre xy, demi-taille zw
+uniform vec2 u_b2r;     // rayon, douceur de fusion (0 = pas de second)
 uniform float u_bezel;
 uniform float u_refract;
 uniform float u_frost;
 uniform vec4 u_tint;
 uniform float u_alpha;
 uniform float u_light;
-uniform float u_px;
 uniform vec2 u_ldir;
+uniform float u_time;
+uniform float u_wave;
+uniform vec2 u_tilt;
 out vec4 o;
+//RIPPLE
 
 float sdrr(vec2 p, vec2 b, float r) {
     r = min(r, min(b.x, b.y));
     vec2 q = abs(p) - b + r;
     return length(max(q, 0.0)) + min(max(q.x, q.y), 0.0) - r;
+}
+
+float smin(float a, float b, float k) {
+    float h = clamp(0.5 + 0.5 * (b - a) / k, 0.0, 1.0);
+    return mix(b, a, h) - k * h * (1.0 - h);
+}
+
+float shape(vec2 fc) {
+    float d = sdrr(fc - u_center, u_half, u_radius);
+    if (u_b2r.y > 0.0) {
+        float d2 = sdrr(fc - u_b2.xy, u_b2.zw, u_b2r.x);
+        d = smin(d, d2, u_b2r.y);
+    }
+    return d;
 }
 
 vec3 look(vec2 uv) {
@@ -164,44 +216,61 @@ vec3 look(vec2 uv) {
     return mix(texture(u_soft, uv).rgb, texture(u_blur, uv).rgb, f - 1.0);
 }
 
+// Houle : pente de la surface d'eau (somme de vagues qui se croisent).
+vec2 swell(vec2 fc) {
+    vec2 q = fc / (46.0 * u_px) + u_tilt * 2.5;
+    float t = u_time;
+    return vec2(
+        sin(q.x * 1.3 + q.y * 0.7 + t * 1.9) + 0.6 * sin(q.x * 2.9 - q.y * 1.7 - t * 2.6) + 0.3 * sin(q.y * 5.1 + t * 3.3),
+        cos(q.y * 1.1 - q.x * 0.9 + t * 1.6) + 0.6 * cos(q.y * 3.1 + q.x * 1.3 + t * 2.2) + 0.3 * cos(q.x * 4.7 - t * 2.9));
+}
+
 void main() {
-    vec2 p = gl_FragCoord.xy - u_center;
-    float d = sdrr(p, u_half, u_radius);
+    vec2 fc = gl_FragCoord.xy;
+    float d = shape(fc);
     float mask = clamp(0.5 - d, 0.0, 1.0) * u_alpha;
     if (mask <= 0.002) discard;
 
-    vec2 g = vec2(sdrr(p + vec2(1.0, 0.0), u_half, u_radius) - sdrr(p - vec2(1.0, 0.0), u_half, u_radius),
-                  sdrr(p + vec2(0.0, 1.0), u_half, u_radius) - sdrr(p - vec2(0.0, 1.0), u_half, u_radius));
+    vec2 g = vec2(shape(fc + vec2(1.0, 0.0)) - shape(fc - vec2(1.0, 0.0)),
+                  shape(fc + vec2(0.0, 1.0)) - shape(fc - vec2(0.0, 1.0)));
     vec2 n = g / max(length(g), 1e-4);
 
     // Profil de lentille : arc de cercle sur la largeur du biseau.
-    float x = 1.0 - clamp(-d / max(u_bezel, 1.0), 0.0, 1.0);   // 1 au bord, 0 à l'intérieur
+    float x = 1.0 - clamp(-d / max(u_bezel, 1.0), 0.0, 1.0);
     float slope = x / sqrt(max(1.0 - x * x, 0.03));
     float disp = u_refract * clamp(slope, 0.0, 3.2) / 3.2;
     vec2 dir = -n * disp;
 
-    vec2 base = gl_FragCoord.xy;
-    vec3 col;
-    col.r = look((base + dir * 1.00) / u_screen).r;
-    col.g = look((base + dir * 1.10) / u_screen).g;
-    col.b = look((base + dir * 1.20) / u_screen).b;
+    // Eau : houle + ondes de toucher, atténuées au ras du bord.
+    vec2 sw = swell(fc);
+    vec3 rp = ripples(fc);
+    float body = smoothstep(0.0, 6.0 * u_px, -d);
+    vec2 wob = (sw * u_wave + rp.xy * 1.6) * body;
+    dir += wob;
 
-    // Corps du verre : un peu plus lumineux et saturé, teinte adaptative.
+    vec3 col;
+    col.r = look((fc + dir * 1.00) / u_screen).r;
+    col.g = look((fc + dir * 1.10) / u_screen).g;
+    col.b = look((fc + dir * 1.20) / u_screen).b;
+
     float l = dot(col, vec3(0.2126, 0.7152, 0.0722));
     col = mix(vec3(l), col, 1.18);
     col = col * 1.03 + 0.012;
     col = mix(col, u_tint.rgb, u_tint.a);
 
-    // Effet Fresnel : le bord s'éclaircit.
+    vec2 L = normalize(u_ldir);
+    // Scintillements de l'eau : reflets sur les pentes de la houle.
+    float glint = pow(max(dot(normalize(sw + 1e-3), L), 0.0), 10.0) * length(sw) * 0.5;
+    col += glint * min(u_wave / (2.0 * u_px), 2.0) * 0.06 * u_light * body;
+    col += max(rp.z, 0.0) * 0.10 * u_light;
+
     col += pow(x, 4.0) * 0.12 * u_light;
 
-    // Reflets spéculaires : liseré fin + halo, côté lumière et côté opposé.
-    float s = dot(n, normalize(u_ldir));
+    float s = dot(n, L);
     float spec = pow(max(s, 0.0), 2.2) + 0.55 * pow(max(-s, 0.0), 2.6);
     float rim = 1.0 - smoothstep(0.0, 1.4 * u_px, -d);
     float halo = 1.0 - smoothstep(0.0, 7.0 * u_px, -d);
     col += u_light * (rim * (0.10 + 0.95 * spec) + halo * halo * 0.22 * spec);
-    // Fine ligne sombre juste à l'intérieur du liseré : donne de l'épaisseur.
     float inner = smoothstep(1.2 * u_px, 2.6 * u_px, -d) * (1.0 - smoothstep(2.6 * u_px, 7.0 * u_px, -d));
     col *= 1.0 - 0.07 * u_light * inner;
 

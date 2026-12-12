@@ -42,6 +42,10 @@ pub struct Glass {
     pub tint: Rgba,
     pub alpha: f32,
     pub light: f32,
+    /// Amplitude de la houle dans le verre (px).
+    pub wave: f32,
+    /// Second rectangle fusionné en douceur : x, y, l, h, rayon, douceur.
+    pub blob: Option<[f32; 6]>,
 }
 
 impl Glass {
@@ -58,6 +62,8 @@ impl Glass {
             tint: [1.0, 1.0, 1.0, 0.06],
             alpha: 1.0,
             light: 1.0,
+            wave: 1.4 * dp,
+            blob: None,
         }
     }
 }
@@ -131,6 +137,16 @@ pub struct Renderer {
     pub dp: f32,
     /// Direction de la lumière (repère GL), animée par l'interface.
     pub light_dir: [f32; 2],
+    /// Temps de la houle (s).
+    pub time: f32,
+    /// Inclinaison du téléphone (fait tanguer le liquide).
+    pub tilt: [f32; 2],
+    /// Ondes de toucher : x, y (repère écran, haut-gauche), âge (s), force.
+    pub ripples: [[f32; 4]; 6],
+    /// Décalage de parallaxe du fond (fraction d'écran).
+    pub parallax: [f32; 2],
+    /// Multiplie la houle de tous les verres (liquide agité).
+    pub wave_gain: f32,
     icon_pages: Vec<IconPage>,
     pub alpha: f32,
     pub xf: Xform,
@@ -195,9 +211,9 @@ impl Renderer {
     pub fn new(gl: glow::Context) -> Self {
         unsafe {
             let ui_prog = compile(&gl, UI_VS, UI_FS);
-            let glass_prog = compile(&gl, GLASS_VS, GLASS_FS);
+            let glass_prog = compile(&gl, GLASS_VS, &GLASS_FS.replace("//RIPPLE", RIPPLE_GLSL));
             let wall_prog = compile(&gl, FULLSCREEN_VS, WALLPAPER_FS);
-            let blit_prog = compile(&gl, FULLSCREEN_VS, BLIT_FS);
+            let blit_prog = compile(&gl, FULLSCREEN_VS, &BLIT_FS.replace("//RIPPLE", RIPPLE_GLSL));
             let down_prog = compile(&gl, FULLSCREEN_VS, DOWN_FS);
             let blur_prog = compile(&gl, FULLSCREEN_VS, BLUR_FS);
 
@@ -271,6 +287,11 @@ impl Renderer {
                 blur_b: None,
                 dp: 2.0,
                 light_dir: [-0.5, 0.86],
+                time: 0.0,
+                tilt: [0.0; 2],
+                ripples: [[0.0; 4]; 6],
+                parallax: [0.0; 2],
+                wave_gain: 1.0,
                 icon_pages: vec![],
                 alpha: 1.0,
                 xf: Xform::ID,
@@ -331,6 +352,15 @@ impl Renderer {
         self.gl.uniform_1_i32(l.as_ref(), unit);
     }
 
+    unsafe fn upload_ripples(&self, p: glow::Program) {
+        self.uni1(p, "u_px", self.dp.max(1.0));
+        for (i, r) in self.ripples.iter().enumerate() {
+            let l = self.gl.get_uniform_location(p, &format!("u_rip[{i}]"));
+            // Converti en repère GL (origine en bas à gauche).
+            self.gl.uniform_4_f32(l.as_ref(), r[0], self.h as f32 - r[1], r[2], r[3]);
+        }
+    }
+
     /// Dessine le fond procédural (uniquement quand il change).
     pub fn render_wallpaper(&mut self, time: f32, colors: &[[f32; 3]; 5]) {
         let Some(wall) = &self.wall else { return };
@@ -370,6 +400,8 @@ impl Renderer {
             self.unit(self.blit_prog, "u_tex", 0);
             self.uni2(self.blit_prog, "u_screen", self.w as f32, self.h as f32);
             self.uni1(self.blit_prog, "u_dim", dim);
+            self.uni2(self.blit_prog, "u_par", self.parallax[0], self.parallax[1]);
+            self.upload_ripples(self.blit_prog);
             gl.draw_arrays(glow::TRIANGLES, 0, 3);
             gl.enable(glow::BLEND);
             gl.blend_func(glow::ONE, glow::ONE_MINUS_SRC_ALPHA);
@@ -631,7 +663,16 @@ impl Renderer {
         let (cx, cy) = self.xf.p(g.x + g.w * 0.5, g.y + g.h * 0.5);
         let (hw, hh) = (g.w * 0.5 * s, g.h * 0.5 * s);
         let pad = 2.0;
-        let (x0, y0, x1, y1) = (cx - hw - pad, cy - hh - pad, cx + hw + pad, cy + hh + pad);
+        let (mut x0, mut y0, mut x1, mut y1) = (cx - hw - pad, cy - hh - pad, cx + hw + pad, cy + hh + pad);
+        let blob = g.blob.map(|b| {
+            let (bx, by) = self.xf.p(b[0] + b[2] * 0.5, b[1] + b[3] * 0.5);
+            let (bw, bh, k) = (b[2] * 0.5 * s, b[3] * 0.5 * s, b[5] * s);
+            x0 = x0.min(bx - bw - pad - k);
+            y0 = y0.min(by - bh - pad - k);
+            x1 = x1.max(bx + bw + pad + k);
+            y1 = y1.max(by + bh + pad + k);
+            [bx, by, bw, bh, b[4] * s, k]
+        });
         let quad: [f32; 12] = [x0, y0, x1, y0, x1, y1, x0, y0, x1, y1, x0, y1];
         let gl = &self.gl;
         unsafe {
@@ -651,8 +692,18 @@ impl Renderer {
             self.unit(p, "u_back", 0);
             self.unit(p, "u_soft", 1);
             self.unit(p, "u_blur", 2);
-            self.uni1(p, "u_px", self.dp.max(1.0));
+            self.upload_ripples(p);
             self.uni2(p, "u_ldir", self.light_dir[0], self.light_dir[1]);
+            self.uni1(p, "u_time", self.time);
+            self.uni1(p, "u_wave", g.wave * s * self.wave_gain);
+            self.uni2(p, "u_tilt", self.tilt[0], self.tilt[1]);
+            match blob {
+                Some(b) => {
+                    self.uni4(p, "u_b2", [b[0], self.h as f32 - b[1], b[2], b[3]]);
+                    self.uni2(p, "u_b2r", b[4], b[5].max(0.01));
+                }
+                None => self.uni2(p, "u_b2r", 0.0, 0.0),
+            }
             self.uni2(p, "u_screen", self.w as f32, self.h as f32);
             self.uni2(p, "u_center", cx, self.h as f32 - cy);
             self.uni2(p, "u_half", hw, hh);

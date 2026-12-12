@@ -13,6 +13,7 @@ pub struct Jni {
     activity: GlobalRef,
     app: AndroidApp,
     own_package: String,
+    tilt: crate::sensors::Tilt,
 }
 
 const FLAG_NEW_TASK: i32 = 0x1000_0000;
@@ -40,7 +41,7 @@ impl Jni {
                 .unwrap_or_default();
             (g, pkg)
         };
-        Jni { vm, activity, app: app.clone(), own_package }
+        Jni { vm, activity, app: app.clone(), own_package, tilt: crate::sensors::Tilt::start() }
     }
 
     /// Exécute `f` dans un cadre local JNI ; en cas d'exception Java, on la nettoie.
@@ -89,6 +90,14 @@ impl Jni {
 impl Platform for Jni {
     fn own_package(&self) -> &str {
         &self.own_package
+    }
+
+    fn tilt(&self) -> (f32, f32) {
+        self.tilt.get()
+    }
+
+    fn set_sensors(&self, on: bool) {
+        self.tilt.set_active(on);
     }
 
     fn show_keyboard(&self, show: bool) {

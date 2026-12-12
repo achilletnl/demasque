@@ -290,17 +290,35 @@ mod desktop {
         };
         c.ui.set_metrics(W, H, Some(DPI), &c.p);
         c.ui.refresh_apps(&c.p);
+        c.frames(0.3);
+        c.ui.on_resume(&c.p);
+        c.frames(0.22);
+        c.shot("a1-entree");
         c.frames(2.0);
         c.shot("1-accueil");
         let dp = c.dp();
         let (w, h) = (W as f32, H as f32);
         let top = 63.0;
 
+        // Toucher le fond : onde à la surface du verre et du fond.
+        c.ui.pointer_down(9, w * 0.5, h * 0.52);
+        c.ui.pointer_up(9, w * 0.5, h * 0.52, &c.p);
+        c.frames(0.15);
+        c.ui.pointer_down(10, w * 0.3, h * 0.68);
+        c.ui.pointer_up(10, w * 0.3, h * 0.68, &c.p);
+        c.frames(0.2);
+        c.shot("a2-onde");
+        c.frames(2.5);
+
         // Appui long sur une icône du dock : menu avec flou.
         let dock_cy = h - 50.0 - 10.0 * dp - 48.0 * dp;
         let dock_x = (w - 20.0 * dp) / 4.0 * 0.5 + 10.0 * dp;
         c.ui.pointer_down(1, dock_x, dock_cy);
-        c.frames(0.9);
+        c.frames(0.25);
+        c.shot("a3-dock-goutte");
+        c.frames(0.2);
+        c.shot("a4-menu-goutte");
+        c.frames(0.6);
         c.shot("2-menu-accueil");
         c.ui.pointer_up(1, dock_x, dock_cy, &c.p);
         c.ui.key_back(&c.p);
@@ -310,6 +328,8 @@ mod desktop {
         let pill_y = h - 50.0 - 10.0 * dp - 96.0 * dp - 16.0 * dp - 19.0 * dp;
         c.ui.pointer_down(2, w * 0.5, pill_y);
         c.ui.pointer_up(2, w * 0.5, pill_y, &c.p);
+        c.frames(0.16);
+        c.shot("a5-pilule");
         c.ui.key_back(&c.p);
         c.frames(1.3);
         c.shot("3-bibliotheque");
@@ -372,5 +392,14 @@ mod desktop {
             c.frames(2.4);
             c.shot(name);
         }
+
+        // Lancement : une goutte jaillit de l'icône et remplit l'écran.
+        let gy = top + 26.0 * dp + 170.0 * dp + 30.0 * dp + 40.0 * dp;
+        let gx = (w - 20.0 * dp) / 4.0 * 1.5 + 10.0 * dp;
+        c.ui.pointer_down(40, gx, gy);
+        c.frames(0.1);
+        c.ui.pointer_up(40, gx, gy, &c.p);
+        c.frames(0.2);
+        c.shot("a6-lancement");
     }
 }

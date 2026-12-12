@@ -25,4 +25,10 @@ pub trait Platform {
     fn haptic(&self, ms: i64);
     fn system_dimen(&self, name: &str) -> i32;
     fn show_keyboard(&self, show: bool);
+    /// Inclinaison (x vers la droite, y vers le haut), en g.
+    fn tilt(&self) -> (f32, f32) {
+        (0.0, 0.6)
+    }
+    /// Active/coupe les capteurs (économie de batterie quand l'accueil est caché).
+    fn set_sensors(&self, _on: bool) {}
 }

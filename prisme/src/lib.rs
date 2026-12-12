@@ -10,12 +10,15 @@ pub mod ui;
 mod android;
 #[cfg(target_os = "android")]
 mod gfx;
+#[cfg(target_os = "android")]
+mod sensors;
 
 #[cfg(target_os = "android")]
 #[no_mangle]
 fn android_main(app: android_activity::AndroidApp) {
     use android_activity::input::{InputEvent, KeyAction, KeyMapChar, Keycode, MotionAction};
     use android_activity::{InputStatus, MainEvent, PollEvent};
+    use crate::platform::Platform;
     use std::time::{Duration, Instant};
 
     android_logger::init_once(
@@ -41,7 +44,8 @@ fn android_main(app: android_activity::AndroidApp) {
         let timeout = if active && ui.needs_frame() {
             Duration::ZERO
         } else {
-            Duration::from_millis(1000)
+            // Accueil visible : on réveille souvent pour suivre l'inclinaison.
+            Duration::from_millis(if active { 120 } else { 1000 })
         };
 
         app.poll_events(Some(timeout), |event| {
@@ -68,8 +72,12 @@ fn android_main(app: android_activity::AndroidApp) {
                     MainEvent::Resume { .. } => {
                         visible = true;
                         ui.on_resume(&jni);
+                        jni.set_sensors(true);
                     }
-                    MainEvent::Pause => visible = false,
+                    MainEvent::Pause => {
+                        visible = false;
+                        jni.set_sensors(false);
+                    }
                     MainEvent::GainedFocus => {
                         visible = true;
                         ui.redraw = true;

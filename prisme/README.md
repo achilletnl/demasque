@@ -14,6 +14,26 @@ les bords, dispersion chromatique, verre dépoli, reflets spéculaires.
 |---|---|---|
 | ![](captures/ocean.png) | ![](captures/braise.png) | ![](captures/minuit.png) |
 
+### Animations
+
+| Entrée en cascade | Onde au toucher | Goutte du dock | Pilule → barre | Lancement en goutte |
+|---|---|---|---|---|
+| ![](captures/anim-entree.png) | ![](captures/anim-onde.png) | ![](captures/anim-dock.png) | ![](captures/anim-pilule.png) | ![](captures/anim-lancement.png) |
+
+## Verre liquide comme de l'eau
+- **Houle** : la surface de chaque verre ondule en permanence (pentes de vagues animées dans le shader),
+  ce qui fait bouger la réfraction et les reflets comme une flaque d'eau.
+- **Gyroscope** : l'accéléromètre (lu en NDK pur, sur un fil dédié) penche le liquide, déplace la lumière
+  et décale le fond en parallaxe. Les capteurs sont coupés quand l'accueil n'est plus visible.
+- **Ondes au toucher** : chaque toucher lâche une onde circulaire (jusqu'à 6 à la fois) qui déforme le fond
+  *et* traverse les verres. Plus on touche, plus le liquide s'agite.
+- **Fusion de gouttes** : le shader réunit deux formes par « union douce » (smooth-min de SDF).
+  Une bulle sort du dock sous l'icône pressée, le menu d'appui long coule hors de l'icône,
+  le bord de la bibliothèque est étiré par le doigt.
+- **Lancement** : une goutte de verre jaillit de l'icône et engloutit l'écran avant l'ouverture de l'app.
+- Entrée de l'accueil et de la bibliothèque en cascade avec rebond, appui en ressort élastique,
+  pilule « Rechercher » qui s'étire pour devenir la barre de recherche.
+
 ## Style « Liquid Glass »
 - Toute l'interface est dessinée dans une image hors écran ; avant chaque couche de verre, ce qui est
   dessous est capturé (net + deux niveaux de flou). Le verre réfracte donc le **vrai contenu** :
@@ -57,6 +77,7 @@ La bibliothèque affiche en tête des **suggestions** (vos apps les plus lancée
 | `src/ui.rs` | Interface : mise en page, gestes, animations à ressort, menus |
 | `src/render.rs` | Rendu GLES 3 : lots de primitives, fond, flou, passes de verre, atlas d'icônes |
 | `src/shaders.rs` | Shaders GLSL (fond procédural, flou gaussien, verre liquide, UI en SDF) |
+| `src/sensors.rs` | Accéléromètre via l'API NDK `ASensorManager` (fil dédié, filtre passe-bas) |
 | `src/text.rs` | Texte (Inter embarquée + police système en secours) via fontdue |
 | `src/android.rs` | JNI : apps installées, icônes, lancement, réglages, batterie, vibration |
 | `src/platform.rs` | Trait `Platform` (Android réel ou simulé) |
