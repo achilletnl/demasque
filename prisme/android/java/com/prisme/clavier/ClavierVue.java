@@ -15,6 +15,9 @@ final class ClavierVue extends SurfaceView implements SurfaceHolder.Callback, Ch
     ClavierVue(ClavierService s) {
         super(s);
         this.s = s;
+        // Surface transparente posée au-dessus de la fenêtre : aucun fond derrière les touches.
+        setZOrderOnTop(true);
+        getHolder().setFormat(android.graphics.PixelFormat.TRANSLUCENT);
         getHolder().addCallback(this);
         setHapticFeedbackEnabled(true);
     }

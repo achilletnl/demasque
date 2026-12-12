@@ -120,11 +120,12 @@ uniform vec2 u_texel;
 out vec4 o;
 void main() {
     vec2 uv = gl_FragCoord.xy / u_dst;
-    vec3 c = texture(u_tex, uv + u_texel * vec2(-1.0, -1.0)).rgb;
-    c += texture(u_tex, uv + u_texel * vec2(1.0, -1.0)).rgb;
-    c += texture(u_tex, uv + u_texel * vec2(-1.0, 1.0)).rgb;
-    c += texture(u_tex, uv + u_texel * vec2(1.0, 1.0)).rgb;
-    o = vec4(c * 0.25, 1.0);
+    // Couleurs prémultipliées : l'alpha est moyenné avec elles (calques transparents).
+    vec4 c = texture(u_tex, uv + u_texel * vec2(-1.0, -1.0));
+    c += texture(u_tex, uv + u_texel * vec2(1.0, -1.0));
+    c += texture(u_tex, uv + u_texel * vec2(-1.0, 1.0));
+    c += texture(u_tex, uv + u_texel * vec2(1.0, 1.0));
+    o = c * 0.25;
 }
 "#;
 
@@ -137,14 +138,14 @@ uniform vec2 u_dir;
 out vec4 o;
 void main() {
     vec2 uv = gl_FragCoord.xy / u_dst;
-    vec3 c = texture(u_tex, uv).rgb * 0.2270270270;
+    vec4 c = texture(u_tex, uv) * 0.2270270270;
     vec2 o1 = u_dir * 1.3846153846;
     vec2 o2 = u_dir * 3.2307692308;
-    c += texture(u_tex, uv + o1).rgb * 0.3162162162;
-    c += texture(u_tex, uv - o1).rgb * 0.3162162162;
-    c += texture(u_tex, uv + o2).rgb * 0.0702702703;
-    c += texture(u_tex, uv - o2).rgb * 0.0702702703;
-    o = vec4(c, 1.0);
+    c += texture(u_tex, uv + o1) * 0.3162162162;
+    c += texture(u_tex, uv - o1) * 0.3162162162;
+    c += texture(u_tex, uv + o2) * 0.0702702703;
+    c += texture(u_tex, uv - o2) * 0.0702702703;
+    o = c;
 }
 "#;
 
@@ -208,12 +209,13 @@ float shape(vec2 fc) {
     return d;
 }
 
-vec3 look(vec2 uv) {
+// Fond capturé (prémultiplié) : alpha 1 sur un écran plein, moins sur un calque transparent.
+vec4 look(vec2 uv) {
     float f = u_frost * 2.0;
-    if (f <= 0.001) return texture(u_back, uv).rgb;
-    if (f < 1.0) return mix(texture(u_back, uv).rgb, texture(u_soft, uv).rgb, f);
-    if (f >= 1.999) return texture(u_blur, uv).rgb;
-    return mix(texture(u_soft, uv).rgb, texture(u_blur, uv).rgb, f - 1.0);
+    if (f <= 0.001) return texture(u_back, uv);
+    if (f < 1.0) return mix(texture(u_back, uv), texture(u_soft, uv), f);
+    if (f >= 1.999) return texture(u_blur, uv);
+    return mix(texture(u_soft, uv), texture(u_blur, uv), f - 1.0);
 }
 
 // Houle : pente de la surface d'eau (somme de vagues qui se croisent).
@@ -249,14 +251,19 @@ void main() {
     dir += wob;
 
     vec3 col;
+    vec4 cg = look((fc + dir * 1.10) / u_screen);
     col.r = look((fc + dir * 1.00) / u_screen).r;
-    col.g = look((fc + dir * 1.10) / u_screen).g;
+    col.g = cg.g;
     col.b = look((fc + dir * 1.20) / u_screen).b;
+    float ab = cg.a;
 
     float l = dot(col, vec3(0.2126, 0.7152, 0.0722));
-    col = mix(vec3(l), col, 1.18);
-    col = col * 1.03 + 0.012;
-    col = mix(col, u_tint.rgb, u_tint.a);
+    col = max(mix(vec3(l), col, 1.18), 0.0);
+    col = col * 1.03 + 0.012 * ab;
+    // Teinte en prémultiplié : sur un fond vide, le verre ne garde que sa teinte.
+    col = col * (1.0 - u_tint.a) + u_tint.rgb * u_tint.a;
+    float a = ab * (1.0 - u_tint.a) + u_tint.a;
+    vec3 base = col;
 
     vec2 L = normalize(u_ldir);
     // Scintillements de l'eau : reflets sur les pentes de la houle.
@@ -274,7 +281,11 @@ void main() {
     float inner = smoothstep(1.2 * u_px, 2.6 * u_px, -d) * (1.0 - smoothstep(2.6 * u_px, 7.0 * u_px, -d));
     col *= 1.0 - 0.07 * u_light * inner;
 
-    o = vec4(col * mask, mask);
+    // Les reflets ajoutés éclairent aussi l'alpha (lumière visible même sans fond).
+    float added = max(dot(col - base, vec3(0.3333)), 0.0);
+    a = clamp(a + added, 0.0, 1.0);
+    col = min(col, vec3(a));
+    o = vec4(col, a) * mask;
 }
 "#;
 

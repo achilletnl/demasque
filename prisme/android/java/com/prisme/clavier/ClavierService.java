@@ -53,8 +53,20 @@ public final class ClavierService extends InputMethodService {
 
     @Override
     public View onCreateInputView() {
+        transparentWindow();
         view = new ClavierVue(this);
         return view;
+    }
+
+    /** Fenêtre du clavier sans fond, barre de navigation comprise. */
+    private void transparentWindow() {
+        if (getWindow() == null) return;
+        android.view.Window w = getWindow().getWindow();
+        if (w == null) return;
+        w.setBackgroundDrawable(new android.graphics.drawable.ColorDrawable(android.graphics.Color.TRANSPARENT));
+        w.addFlags(android.view.WindowManager.LayoutParams.FLAG_DRAWS_SYSTEM_BAR_BACKGROUNDS);
+        w.setNavigationBarColor(android.graphics.Color.TRANSPARENT);
+        if (android.os.Build.VERSION.SDK_INT >= 29) w.setNavigationBarContrastEnforced(false);
     }
 
     @Override

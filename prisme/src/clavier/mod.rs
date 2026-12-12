@@ -244,7 +244,6 @@ pub struct Keyboard {
     ripples: Vec<[f32; 4]>,
     agitation: f32,
     out: Vec<Output>,
-    wall_for: (usize, i32, i32),
     awake_until: f32,
     cursor_glow: f32,
 }
@@ -271,7 +270,6 @@ impl Keyboard {
             ripples: vec![],
             agitation: 0.0,
             out: vec![],
-            wall_for: (usize::MAX, 0, 0),
             awake_until: 0.0,
             cursor_glow: 0.0,
         }
@@ -750,15 +748,11 @@ impl Keyboard {
         for (i, rp) in self.ripples.iter().enumerate().take(6) {
             r.ripples[i] = [rp[0], rp[1], now - rp[2], rp[3]];
         }
-        let wall_key = (self.theme, w as i32, h as i32);
-        if self.wall_for != wall_key {
-            self.wall_for = wall_key;
-            r.render_wallpaper(9.0, &colors);
-        }
-        r.begin_frame(0.55);
-        // Voile sombre + liseré lumineux en haut : le fond reste un reflet discret.
-        r.rect(0.0, 0.0, w, h, 0.0, [0.015, 0.015, 0.03, 0.42]);
-        r.rect(0.0, 0.0, w, (0.8 * dp).max(1.0), 0.0, [1.0, 1.0, 1.0, 0.22]);
+        // Aucun fond : la surface est effacée en transparent, l'appli reste visible
+        // derrière. Seules les touches en verre clair (liseré + reflet) sont dessinées.
+        let _ = (w, h, &colors);
+        r.backdrop = None;
+        r.begin_overlay();
         r.capture();
 
         self.draw_strip(r, t, accent);
@@ -787,7 +781,7 @@ impl Keyboard {
             let label = t.ellipsize(&label, fs, MEDIUM, rc[2] - 16.0 * dp);
             let col = if i == 1 { WHITE } else { [1.0, 1.0, 1.0, 0.78] };
             let font = if i == 1 { BOLD } else { MEDIUM };
-            t.draw_centered(r, &label, rc[0] + rc[2] * 0.5, rc[1] + rc[3] * 0.5 - fs * 0.66, fs, font, col);
+            ink_text(t, r, &label, rc[0] + rc[2] * 0.5, rc[1] + rc[3] * 0.5 - fs * 0.66, fs, font, col, dp);
             if i > 0 {
                 r.rect(rc[0], rc[1] + 12.0 * dp, (0.8 * dp).max(1.0), rc[3] - 24.0 * dp, 0.0, [1.0, 1.0, 1.0, 0.18]);
             }
@@ -817,7 +811,8 @@ impl Keyboard {
             let grow = 1.0 + 0.05 * p;
             let (cw, ch) = (rc[2] * grow, rc[3] * (1.0 - 0.06 * p));
             let (x, y) = (rc[0] + rc[2] * 0.5 - cw * 0.5, rc[1] + rc[3] * 0.5 - ch * 0.5 + 1.5 * dp * p);
-            r.shadow(x, y + 1.5 * dp, cw, ch, 9.0 * dp, 3.0 * dp, [0.0, 0.0, 0.0, 0.28 * (1.0 - cursor * 0.7)]);
+            // Ombre douce : donne du relief et garde les touches lisibles sur un fond clair.
+            r.shadow(x, y + 1.0 * dp, cw, ch, 9.0 * dp, 2.5 * dp, [0.0, 0.0, 0.0, 0.13 * (1.0 - cursor * 0.7)]);
             let mut g = Glass::new(x, y, cw, ch, 9.0 * dp, dp);
             g.bezel = 9.0 * dp;
             g.refract = 9.0 * dp + 6.0 * dp * p;
@@ -826,9 +821,9 @@ impl Keyboard {
             g.tint = if active {
                 [accent[0], accent[1], accent[2], 0.55]
             } else if special {
-                [0.0, 0.0, 0.02, 0.16 + 0.1 * p]
+                [0.0, 0.0, 0.02, 0.10 + 0.1 * p]
             } else {
-                [1.0, 1.0, 1.0, 0.17 + 0.16 * p]
+                [1.0, 1.0, 1.0, 0.08 + 0.18 * p]
             };
             g.alpha = 1.0 - cursor * 0.55;
             r.glass(&g);
@@ -839,6 +834,20 @@ impl Keyboard {
             let la = if popup_key == Some(i) { 0.0 } else { 1.0 - cursor };
             let col = [1.0, 1.0, 1.0, la];
             let (cx, cy) = (x + cw * 0.5, y + ch * 0.5);
+            // Contour sombre des icônes : lisibles sur une appli claire comme sombre.
+            if !active || kind != Kind::Shift {
+                let halo = [0.0, 0.0, 0.0, 0.40 * la];
+                let o = 0.9 * dp;
+                for (ox, oy) in [(o, 0.0), (-o, 0.0), (0.0, o), (0.0, -o)] {
+                    match &kind {
+                        Kind::Shift => self.icon_shift(r, cx + ox, cy + oy, halo),
+                        Kind::Backspace => self.icon_backspace(r, cx + ox, cy + oy, halo),
+                        Kind::Globe => self.icon_globe(r, cx + ox, cy + oy, halo),
+                        Kind::Enter if self.field.action.is_empty() => self.icon_return(r, cx + ox, cy + oy, halo),
+                        _ => {}
+                    }
+                }
+            }
             match &kind {
                 Kind::Shift => self.icon_shift(r, cx, cy, if active { [0.05, 0.05, 0.08, 1.0] } else { col }),
                 Kind::Backspace => self.icon_backspace(r, cx, cy, col),
@@ -851,14 +860,14 @@ impl Keyboard {
                     let font = if letters { LIGHT } else { MEDIUM };
                     let s = t.ellipsize(&s, fs, font, cw - 6.0 * dp);
                     let col = if kind == Kind::Space { [1.0, 1.0, 1.0, 0.6 * (1.0 - cursor) + cursor * 0.9] } else { col };
-                    t.draw_centered(r, &s, cx, cy - fs * 0.66, fs, font, col);
+                    ink_text(t, r, &s, cx, cy - fs * 0.66, fs, font, col, dp);
                 }
             }
         }
         if cursor > 0.01 {
             let fs = (14.0 * dp).round();
             let y = self.keys.first().map_or(0.0, |k| k.rect[1]) + 1.5 * self.row_pitch();
-            t.draw_centered(r, "‹   déplacer le curseur   ›", self.w * 0.5, y, fs, MEDIUM, [1.0, 1.0, 1.0, cursor * 0.85]);
+            ink_text(t, r, "‹   déplacer le curseur   ›", self.w * 0.5, y, fs, MEDIUM, [1.0, 1.0, 1.0, cursor * 0.85], dp);
         }
     }
 
@@ -993,6 +1002,18 @@ impl Keyboard {
 }
 
 /// Réglages partagés entre le service de clavier et l'écran de réglages.
+/// Texte blanc cerné d'un halo sombre : lisible sur n'importe quelle appli derrière
+/// le clavier transparent (fond blanc comme photo sombre).
+#[allow(clippy::too_many_arguments)]
+fn ink_text(t: &mut Text, r: &mut Renderer, s: &str, cx: f32, y: f32, fs: f32, font: usize, col: Rgba, dp: f32) {
+    let halo = [0.0, 0.0, 0.0, 0.40 * col[3]];
+    let o = 0.9 * dp;
+    for (ox, oy) in [(o, 0.0), (-o, 0.0), (0.0, o), (0.0, -o), (0.0, 1.6 * dp)] {
+        t.draw_centered(r, s, cx + ox, y + oy, fs, font, halo);
+    }
+    t.draw_centered(r, s, cx, y, fs, font, col);
+}
+
 pub mod config {
     use std::path::Path;
 

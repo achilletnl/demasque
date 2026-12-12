@@ -71,7 +71,9 @@ sont en Rust.
 |---|---|---|---|
 | ![](captures/clavier-suggestions.png) | ![](captures/clavier-bulle.png) | ![](captures/clavier-accents.png) | ![](captures/clavier-chiffres.png) |
 
-- AZERTY français, touches en verre, bulle de verre qui « coule » hors de la touche pressée.
+- **Entièrement transparent, sans fond** : seules les touches en verre clair flottent au-dessus de l'appli ;
+  lettres et icônes cernées d'un halo sombre pour rester lisibles sur fond clair comme sombre.
+- AZERTY français, bulle de verre qui « coule » hors de la touche pressée.
 - **Suggestions et correction** : 22 000 mots français classés par fréquence (préfixe, puis une faute de frappe).
 - Appui long = accents (é è ê ë…), Maj une fois / verrouillée (double appui), double espace = « . ».
 - Glisser sur la barre d'espace déplace le curseur ; effacer en continu passe au mot entier.

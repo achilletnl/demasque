@@ -399,6 +399,50 @@ mod desktop {
         shot(&mut b, &mut r, &mut text, 0.7, "w7-onglets", &mut web_visible);
     }
 
+    /// Fond d'appli simulé derrière le clavier transparent (0 = conversation claire, 1 = photo).
+    fn app_bg(kind: u32, x: i32, y: i32, w: i32, h: i32) -> [f32; 3] {
+        let (fx, fy) = (x as f32 / w as f32, y as f32 / h as f32);
+        if kind == 0 {
+            // Bulles de messages sur fond clair.
+            let bubble = |x0: f32, y0: f32, x1: f32, y1: f32| fx > x0 && fx < x1 && fy > y0 && fy < y1;
+            if bubble(0.05, 0.08, 0.62, 0.2) || bubble(0.05, 0.52, 0.5, 0.64) {
+                [0.89, 0.89, 0.92]
+            } else if bubble(0.4, 0.28, 0.95, 0.44) || bubble(0.55, 0.72, 0.95, 0.84) {
+                [0.20, 0.47, 0.98]
+            } else {
+                [0.97, 0.97, 0.98]
+            }
+        } else {
+            // Coucher de soleil sur la mer.
+            let sun = ((fx - 0.7).powi(2) + ((fy - 0.35) * h as f32 / w as f32).powi(2)).sqrt();
+            if sun < 0.12 {
+                [1.0, 0.86, 0.45]
+            } else if fy < 0.55 {
+                [0.95 - 0.4 * fy, 0.45 + 0.2 * fy, 0.35 + 0.5 * fy]
+            } else {
+                [0.08, 0.20 + 0.1 * fx, 0.35 + 0.15 * (fy * 40.0).sin().abs() * 0.3]
+            }
+        }
+    }
+
+    /// Enregistre le calque (prémultiplié) composé sur un fond d'appli simulé.
+    fn save_over(gl: &glow::Context, w: i32, h: i32, kind: u32, path: &str) {
+        let ov = read_rgba(gl, w, h);
+        let mut ppm = format!("P6\n{w} {h}\n255\n").into_bytes();
+        for y in 0..h {
+            for x in 0..w {
+                let i = ((y * w + x) * 4) as usize;
+                let a = ov[i + 3] as f32 / 255.0;
+                let bg = app_bg(kind, x, y, w, h);
+                for k in 0..3 {
+                    ppm.push((ov[i + k] as f32 + bg[k] * 255.0 * (1.0 - a)).clamp(0.0, 255.0) as u8);
+                }
+            }
+        }
+        std::fs::write(path, ppm).unwrap();
+        println!("capture : {path}");
+    }
+
     /// Prisme Clavier : quelques états typiques.
     fn clavier(out: &str) {
         use prisme::clavier::{Field, Keyboard, Output};
@@ -454,13 +498,13 @@ mod desktop {
             apply(&mut kb, &mut field);
         }
         frames(&mut kb, &mut r, &mut text, 0.3);
-        save_ppm(&r.gl, W, kh, &format!("{out}/k1-suggestions.ppm"));
+        save_over(&r.gl, W, kh, 0, &format!("{out}/k1-suggestions.ppm"));
         println!("champ : {field:?}");
         // Bulle d'aperçu sur « z ».
         let (x, y) = kb.debug_key_center("z").unwrap();
         kb.touch_down(2, x, y);
         frames(&mut kb, &mut r, &mut text, 0.2);
-        save_ppm(&r.gl, W, kh, &format!("{out}/k2-bulle.ppm"));
+        save_over(&r.gl, W, kh, 1, &format!("{out}/k2-bulle.ppm"));
         kb.touch_cancel();
         // Appui long sur « e » : accents.
         let (x, y) = kb.debug_key_center("e").unwrap();
@@ -468,7 +512,7 @@ mod desktop {
         frames(&mut kb, &mut r, &mut text, 0.6);
         kb.touch_move(3, x + 60.0, y - 140.0);
         frames(&mut kb, &mut r, &mut text, 0.1);
-        save_ppm(&r.gl, W, kh, &format!("{out}/k3-accents.ppm"));
+        save_over(&r.gl, W, kh, 0, &format!("{out}/k3-accents.ppm"));
         kb.touch_up(3, x + 60.0, y - 140.0);
         apply(&mut kb, &mut field);
         // Chiffres.
@@ -476,7 +520,7 @@ mod desktop {
         kb.touch_down(4, x, y);
         kb.touch_up(4, x, y);
         frames(&mut kb, &mut r, &mut text, 0.4);
-        save_ppm(&r.gl, W, kh, &format!("{out}/k4-chiffres.ppm"));
+        save_over(&r.gl, W, kh, 1, &format!("{out}/k4-chiffres.ppm"));
         println!("champ : {field:?}");
     }
 
