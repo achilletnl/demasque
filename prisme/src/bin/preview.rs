@@ -230,8 +230,173 @@ mod desktop {
         std::fs::create_dir_all(&out).unwrap();
         match args.get(2).map(String::as_str) {
             Some("clavier") => clavier(&out),
+            Some("web") => web(&out),
             _ => launcher(out),
         }
+    }
+
+    /// Pixels RGBA de l'image affichée, ligne du haut en premier.
+    fn read_rgba(gl: &glow::Context, w: i32, h: i32) -> Vec<u8> {
+        let mut buf = vec![0u8; (w * h * 4) as usize];
+        unsafe {
+            gl.finish();
+            gl.read_pixels(0, 0, w, h, glow::RGBA, glow::UNSIGNED_BYTE, glow::PixelPackData::Slice(Some(&mut buf)));
+        }
+        let row = (w * 4) as usize;
+        let mut out = vec![0u8; buf.len()];
+        for y in 0..h as usize {
+            out[y * row..(y + 1) * row].copy_from_slice(&buf[(h as usize - 1 - y) * row..(h as usize - y) * row]);
+        }
+        out
+    }
+
+    /// Fausse page web (article de journal) dessinée avec le moteur Prisme.
+    fn fake_page(r: &mut Renderer, t: &mut Text, dp: f32, top: f32) -> Vec<u8> {
+        use prisme::render::Glass;
+        let _ = Glass::new;
+        let (w, h) = (W as f32, H as f32);
+        r.backdrop = None;
+        r.render_wallpaper(0.0, &[[1.0; 3]; 5]);
+        r.begin_frame(1.0);
+        r.rect(0.0, 0.0, w, h, 0.0, [0.98, 0.98, 0.97, 1.0]);
+        r.rect(0.0, top, w, 64.0 * dp, 0.0, [0.08, 0.10, 0.16, 1.0]);
+        t.draw(r, "Le Quotidien", 18.0 * dp, top + 16.0 * dp, 26.0 * dp, prisme::text::BOLD, [1.0; 4]);
+        let mut y = top + 84.0 * dp;
+        t.draw(r, "Le verre liquide envahit", 18.0 * dp, y, 30.0 * dp, prisme::text::BOLD, [0.1, 0.1, 0.12, 1.0]);
+        y += 40.0 * dp;
+        t.draw(r, "nos écrans de téléphone", 18.0 * dp, y, 30.0 * dp, prisme::text::BOLD, [0.1, 0.1, 0.12, 1.0]);
+        y += 56.0 * dp;
+        // Grande photo : dégradé coloré.
+        let ph = 230.0 * dp;
+        for i in 0..40 {
+            let k = i as f32 / 40.0;
+            r.rect(0.0, y + k * ph, w, ph / 40.0 + 1.0, 0.0, [0.95 - 0.5 * k, 0.45 + 0.3 * k, 0.25 + 0.6 * k, 1.0]);
+        }
+        r.rect(w * 0.55, y + 40.0 * dp, 120.0 * dp, 120.0 * dp, 60.0 * dp, [1.0, 0.9, 0.4, 1.0]);
+        y += ph + 22.0 * dp;
+        let words = "Les interfaces deviennent translucides et réfractent ce qui se trouve derrière elles comme une goutte";
+        for line in 0..22 {
+            let n = words.chars().count() - (line * 7) % 30;
+            let l: String = words.chars().take(n).collect();
+            let l = l.as_str();
+            t.draw(r, l, 18.0 * dp, y, 16.0 * dp, prisme::text::MEDIUM, [0.2, 0.2, 0.22, 1.0]);
+            y += 27.0 * dp;
+            if line % 6 == 5 {
+                y += 14.0 * dp;
+                r.rect(18.0 * dp, y, w - 36.0 * dp, 120.0 * dp, 18.0 * dp, [0.2 + 0.1 * line as f32 % 0.6, 0.5, 0.85, 1.0]);
+                y += 136.0 * dp;
+            }
+        }
+        r.end_frame();
+        read_rgba(&r.gl, W, H)
+    }
+
+    /// Recadre et réduit `page` (W×H) à `rect` × `scale` (au plus proche).
+    fn crop(page: &[u8], rect: [f32; 4], scale: f32) -> (Vec<u8>, i32, i32) {
+        let (dw, dh) = (((rect[2] * scale) as i32).max(1), ((rect[3] * scale) as i32).max(1));
+        let mut out = vec![0u8; (dw * dh * 4) as usize];
+        for y in 0..dh {
+            for x in 0..dw {
+                let sx = ((rect[0] + x as f32 / scale) as i32).clamp(0, W - 1);
+                let sy = ((rect[1] + y as f32 / scale) as i32).clamp(0, H - 1);
+                let si = ((sy * W + sx) * 4) as usize;
+                let di = ((y * dw + x) * 4) as usize;
+                out[di..di + 4].copy_from_slice(&page[si..si + 4]);
+            }
+        }
+        (out, dw, dh)
+    }
+
+    /// Prisme Web : accueil, page avec barre en verre, saisie, menu, onglets.
+    fn web(out: &str) {
+        use prisme::web::{Browser, Cmd};
+        let dp = DPI as f32 / 160.0;
+        let gl = make_gl(W, H);
+        let mut r = Renderer::new(gl);
+        r.resize(W, H);
+        let mut text = Text::new();
+        let top = 63.0;
+        let page = fake_page(&mut r, &mut text, dp, top);
+        let mut b = Browser::new(None, dp);
+        b.set_metrics(W as f32, H as f32, dp);
+        b.set_insets(top, 50.0, 0.0);
+        let mut web_visible = false;
+        // Exécute les commandes comme le ferait l'activité Android.
+        let pump = |b: &mut Browser, r: &mut Renderer, web_visible: &mut bool| {
+            for c in b.take_cmds() {
+                match c {
+                    Cmd::Snapshot { tag, rect, scale } => {
+                        let (px, w, h) = crop(&page, rect, scale);
+                        b.on_snapshot(r, tag, &px, w, h, rect);
+                    }
+                    Cmd::WebVisible(v) => *web_visible = v,
+                    _ => {}
+                }
+            }
+        };
+        let shot = |b: &mut Browser, r: &mut Renderer, text: &mut Text, secs: f32, name: &str, web_visible: &mut bool| {
+            let end = Instant::now() + Duration::from_secs_f32(secs);
+            let mut last = Instant::now();
+            loop {
+                let now = Instant::now();
+                b.update(now.duration_since(last).as_secs_f32());
+                last = now;
+                pump(b, r, web_visible);
+                b.draw(r, text);
+                if now >= end {
+                    break;
+                }
+            }
+            // Composition : calque (prémultiplié) au-dessus de la page si elle est visible.
+            let ov = read_rgba(&r.gl, W, H);
+            let mut ppm = format!("P6\n{W} {H}\n255\n").into_bytes();
+            for i in 0..(W * H) as usize {
+                let a = ov[i * 4 + 3] as f32 / 255.0;
+                for k in 0..3 {
+                    let bg = if *web_visible { page[i * 4 + k] as f32 } else { 0.0 };
+                    ppm.push((ov[i * 4 + k] as f32 + bg * (1.0 - a)).min(255.0) as u8);
+                }
+            }
+            let path = format!("{out}/{name}.ppm");
+            std::fs::write(&path, ppm).unwrap();
+            println!("capture : {path}");
+        };
+        shot(&mut b, &mut r, &mut text, 0.8, "w1-accueil", &mut web_visible);
+        b.navigate("lequotidien.fr/article");
+        let id = 1;
+        b.page_started(id, "https://www.lequotidien.fr/article");
+        b.progress(id, 60.0);
+        shot(&mut b, &mut r, &mut text, 0.4, "w2-chargement", &mut web_visible);
+        b.page_finished(id, "https://www.lequotidien.fr/article", "Le verre liquide envahit nos écrans");
+        b.url_changed(id, "https://www.lequotidien.fr/article", true, false);
+        shot(&mut b, &mut r, &mut text, 0.5, "w3-page", &mut web_visible);
+        b.scrolled(id, 200.0);
+        shot(&mut b, &mut r, &mut text, 0.7, "w4-barre-repliee", &mut web_visible);
+        b.scrolled(id, -200.0);
+        shot(&mut b, &mut r, &mut text, 0.6, "w4b", &mut web_visible);
+        // Saisie.
+        let (w, h) = (W as f32, H as f32);
+        b.touch_down(1, w * 0.5, h - 50.0 - 14.0 * dp - 27.0 * dp);
+        b.touch_up(1, w * 0.5, h - 50.0 - 14.0 * dp - 27.0 * dp);
+        b.set_insets(top, 50.0, 820.0);
+        b.text_commit("le");
+        shot(&mut b, &mut r, &mut text, 0.5, "w5-saisie", &mut web_visible);
+        b.back();
+        b.set_insets(top, 50.0, 0.0);
+        shot(&mut b, &mut r, &mut text, 0.4, "w5b", &mut web_visible);
+        // Menu.
+        let mx = w - 12.0 * dp - 27.0 * dp;
+        let my = h - 50.0 - 14.0 * dp - 27.0 * dp;
+        b.touch_down(2, mx, my);
+        b.touch_up(2, mx, my);
+        shot(&mut b, &mut r, &mut text, 0.6, "w6-menu", &mut web_visible);
+        b.back();
+        shot(&mut b, &mut r, &mut text, 0.5, "w6b", &mut web_visible);
+        // Onglets.
+        let tx = w - 12.0 * dp - 108.0 * dp - 8.0 * dp + 27.0 * dp;
+        b.touch_down(3, tx, my);
+        b.touch_up(3, tx, my);
+        shot(&mut b, &mut r, &mut text, 0.7, "w7-onglets", &mut web_visible);
     }
 
     /// Prisme Clavier : quelques états typiques.

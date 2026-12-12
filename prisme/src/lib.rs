@@ -7,6 +7,7 @@ pub mod shaders;
 pub mod text;
 pub mod ui;
 pub mod util;
+pub mod web;
 
 #[cfg(target_os = "android")]
 mod android;
