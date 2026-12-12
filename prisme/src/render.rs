@@ -151,6 +151,8 @@ pub struct Renderer {
     /// (x, y, l, h en px, origine en haut à gauche). Utilisé en mode calque.
     pub backdrop: Option<(glow::Texture, [f32; 4])>,
     copy_prog: glow::Program,
+    /// Quelque chose a été dessiné depuis la dernière capture (sinon on la saute).
+    fresh: bool,
     icon_pages: Vec<IconPage>,
     pub alpha: f32,
     pub xf: Xform,
@@ -299,6 +301,7 @@ impl Renderer {
                 wave_gain: 1.0,
                 backdrop: None,
                 copy_prog,
+                fresh: true,
                 icon_pages: vec![],
                 alpha: 1.0,
                 xf: Xform::ID,
@@ -413,6 +416,7 @@ impl Renderer {
             gl.enable(glow::BLEND);
             gl.blend_func(glow::ONE, glow::ONE_MINUS_SRC_ALPHA);
         }
+        self.fresh = true;
         self.capture();
     }
 
@@ -433,6 +437,7 @@ impl Renderer {
             gl.enable(glow::BLEND);
             gl.blend_func(glow::ONE, glow::ONE_MINUS_SRC_ALPHA);
         }
+        self.fresh = true;
         self.capture();
     }
 
@@ -454,6 +459,11 @@ impl Renderer {
     /// (copie nette + deux niveaux de flou).
     pub fn capture(&mut self) {
         self.flush();
+        // Rien de neuf depuis la dernière capture : flou et copie sont encore bons.
+        if !self.fresh {
+            return;
+        }
+        self.fresh = false;
         let (Some(main), Some(back), Some(soft), Some(ba), Some(bb)) =
             (&self.main, &self.back, &self.soft, &self.blur_a, &self.blur_b)
         else {
@@ -600,6 +610,7 @@ impl Renderer {
         color: Rgba,
         params: [f32; 4],
     ) {
+        self.fresh = true;
         if let Some(t) = tex {
             if self.cur_tex != Some(t) {
                 if self.cur_tex.is_some() {
@@ -677,6 +688,7 @@ impl Renderer {
         if self.verts.len() > 60000 {
             self.flush();
         }
+        self.fresh = true;
         let base = self.verts.len() as u32;
         for (lx, ly) in [(-ex, -ey), (ex, -ey), (ex, ey), (-ex, ey)] {
             self.verts.push(Vertex {
@@ -756,6 +768,7 @@ impl Renderer {
             return;
         }
         self.flush();
+        self.fresh = true;
         let (Some(back), Some(soft), Some(blur)) = (&self.back, &self.soft, &self.blur_a) else { return };
         let s = self.xf.s;
         let (cx, cy) = self.xf.p(g.x + g.w * 0.5, g.y + g.h * 0.5);

@@ -28,6 +28,10 @@ pub trait Platform {
     fn launch(&self, pkg: &str, cls: &str) -> bool;
     /// Ouvre une action système (ex. « android.settings.SETTINGS »), URI optionnelle.
     fn open(&self, action: &str, uri: Option<&str>) -> bool;
+    /// Comme `open`, mais réservé à une appli précise (`pkg`) si donnée.
+    fn open_pkg(&self, action: &str, pkg: Option<&str>, uri: Option<&str>) -> bool {
+        pkg.is_none() && self.open(action, uri)
+    }
     fn app_info(&self, pkg: &str) {
         self.open("android.settings.APPLICATION_DETAILS_SETTINGS", Some(&format!("package:{pkg}")));
     }

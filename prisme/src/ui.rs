@@ -19,7 +19,26 @@ use std::time::Instant;
 
 pub const WHITE: Rgba = [1.0, 1.0, 1.0, 1.0];
 const MAX_FAVS: usize = 24;
-const DOCK: usize = 4;
+const DOCK: usize = 3;
+/// Version de la disposition de l'accueil : une nouvelle version remet l'accueil
+/// par défaut (une fois) après une mise à jour.
+const LAYOUT_VERSION: u32 = 2;
+const GOOGLE: &str = "com.google.android.googlequicksearchbox";
+
+/// Accueil par défaut : le dock (Appel, Messages, Caméra) puis la grille.
+/// Chaque place liste des paquets possibles, du préféré au plus générique.
+const HOME_LAYOUT: [&[&str]; 10] = [
+    &["com.google.android.dialer", "com.samsung.android.dialer", "com.android.dialer", "*dialer"],
+    &["com.google.android.apps.messaging", "com.samsung.android.messaging", "com.android.mms", "*messaging"],
+    &["com.google.android.GoogleCamera", "com.sec.android.app.camera", "com.android.camera2", "com.android.camera", "*camera"],
+    &["com.instagram.android"],
+    &["com.zhiliaoapp.musically", "com.ss.android.ugc.trill"],
+    &["com.discord"],
+    &["com.google.android.apps.walletnfcrel"],
+    &["com.android.vending"],
+    &["com.snapchat.android"],
+    &["com.whatsapp"],
+];
 
 /// Thèmes : fond profond + 4 couleurs de couches.
 pub const THEMES: [(&str, [[f32; 3]; 5]); 6] = [
@@ -43,7 +62,9 @@ enum Target {
     Clock,
     DateWidget,
     Fav(usize),
-    SearchPill,
+    /// Barre de recherche Google (et son micro).
+    GoogleBar,
+    GoogleMic,
     LibBg,
     LibApp(usize),
     Scrubber,
@@ -194,6 +215,10 @@ pub struct Ui {
     /// Navigation par gestes active.
     pub gestures: bool,
     insets_ok: bool,
+    layout_ver: u32,
+    /// Inclinaison utilisée à la dernière image (on ne redessine que si elle bouge vraiment).
+    tilt_drawn: (f32, f32),
+    blink_on: bool,
     last_minute: i32,
     last_wall: (f32, [[f32; 3]; 5], i32, i32),
     launched: bool,
@@ -298,6 +323,9 @@ impl Ui {
             edge_r: 0.0,
             gestures: false,
             insets_ok: false,
+            layout_ver: 0,
+            tilt_drawn: (0.0, 0.6),
+            blink_on: false,
             last_minute: -1,
             last_wall: (-1.0, [[0.0; 3]; 5], 0, 0),
             launched: false,
@@ -327,6 +355,8 @@ impl Ui {
         for line in s.lines() {
             if let Some(v) = line.strip_prefix("theme=") {
                 self.theme = v.trim().parse::<usize>().unwrap_or(0) % THEMES.len();
+            } else if let Some(v) = line.strip_prefix("layout=") {
+                self.layout_ver = v.trim().parse().unwrap_or(0);
             } else if let Some(v) = line.strip_prefix("fav=") {
                 if !v.is_empty() && !self.favorites.iter().any(|f| f == v) {
                     self.favorites.push(v.to_string());
@@ -341,7 +371,7 @@ impl Ui {
 
     fn save_cfg(&self) {
         let Some(p) = &self.cfg_path else { return };
-        let mut s = format!("theme={}\n", self.theme);
+        let mut s = format!("theme={}\nlayout={}\n", self.theme, self.layout_ver);
         for f in &self.favorites {
             s += &format!("fav={f}\n");
         }
@@ -384,8 +414,9 @@ impl Ui {
         let keys: HashSet<&str> = self.apps.iter().map(|a| a.key.as_str()).collect();
         let before = self.favorites.len();
         self.favorites.retain(|f| keys.contains(f.as_str()));
-        if !self.has_cfg && self.favorites.is_empty() {
+        if self.layout_ver < LAYOUT_VERSION {
             self.default_favorites();
+            self.layout_ver = LAYOUT_VERSION;
             self.has_cfg = true;
             self.save_cfg();
         } else if before != self.favorites.len() {
@@ -394,29 +425,34 @@ impl Ui {
         self.redraw = true;
     }
 
-    /// Premier lancement : quelques apps essentielles épinglées d'office.
+    /// Recherche Google (texte ou voix), avec des solutions de repli si l'appli
+    /// Google n'est pas installée.
+    fn google_search(&mut self, p: &dyn Platform, voice: bool) {
+        let ok = if voice {
+            p.open_pkg("android.speech.action.WEB_SEARCH", Some(GOOGLE), None)
+                || p.open_pkg("android.intent.action.VOICE_COMMAND", None, None)
+        } else {
+            p.open_pkg("android.search.action.GLOBAL_SEARCH", Some(GOOGLE), None)
+                || p.open_pkg("android.intent.action.WEB_SEARCH", Some(GOOGLE), None)
+        };
+        if !ok {
+            p.open("android.intent.action.VIEW", Some("https://www.google.com"));
+        }
+        p.haptic(8);
+        self.launched = true;
+    }
+
+    /// Accueil par défaut (premier lancement ou nouvelle disposition).
     fn default_favorites(&mut self) {
-        let groups: [&[&str]; 11] = [
-            &["dialer", "phone", "contacts.call"],
-            &["messaging", "mms", ".sms", "messages"],
-            &["chrome", "browser", "firefox", "brave", "opera"],
-            &["camera"],
-            &["photos", "gallery"],
-            &["gm", "email", "mail"],
-            &["maps"],
-            &["youtube"],
-            &["deskclock", "clock"],
-            &["vending"],
-            &["com.android.settings"],
-        ];
-        for g in groups {
-            if self.favorites.len() >= 10 {
-                break;
-            }
-            if let Some(a) = self.apps.iter().find(|a| {
-                let p = a.pkg.to_lowercase();
-                g.iter().any(|k| p.contains(k) || p.ends_with(k))
-            }) {
+        self.favorites.clear();
+        for place in HOME_LAYOUT {
+            let found = place.iter().find_map(|want| {
+                self.apps.iter().find(|a| match want.strip_prefix('*') {
+                    Some(part) => a.pkg.to_lowercase().contains(part),
+                    None => a.pkg == *want,
+                })
+            });
+            if let Some(a) = found {
                 if !self.favorites.contains(&a.key) {
                     self.favorites.push(a.key.clone());
                 }
@@ -734,7 +770,6 @@ impl Ui {
             || now - self.lib_t0 < 1.0
             || self.pull > 0.005
             || now < self.awake_until
-            || self.search_on
             || self.toast.is_some()
             || self.icons_pending()
             || self.colors_moving()
@@ -866,8 +901,17 @@ impl Ui {
         let (tx, ty) = p.tilt();
         let (ox, oy) = self.tilt;
         self.tilt = (ox + (tx - ox) * (1.0 - (-dt * 6.0).exp()), oy + (ty - oy) * (1.0 - (-dt * 6.0).exp()));
-        if (tx - ox).abs() + (ty - oy).abs() > 0.03 {
-            self.wake(1.5);
+        // Zone morte : les petits tremblements de la main ne relancent pas le rendu.
+        let (dx, dy) = (self.tilt.0 - self.tilt_drawn.0, self.tilt.1 - self.tilt_drawn.1);
+        if dx.abs() + dy.abs() > 0.07 {
+            self.tilt_drawn = self.tilt;
+            self.wake(0.6);
+        }
+        // Curseur de recherche : une image à chaque clignotement, pas 60 par seconde.
+        let blink = self.search_on && (now * 2.0).fract() < 0.6;
+        if blink != self.blink_on {
+            self.blink_on = blink;
+            self.redraw = true;
         }
 
         // Lancement différé après l'animation.
@@ -1187,12 +1231,8 @@ impl Ui {
                 let k = self.apps[i].key.clone();
                 self.start_launch(p, k, t);
             }
-            Target::SearchPill => {
-                self.from_pill = true;
-                self.open_sheet();
-                self.search_on = true;
-                p.show_keyboard(true);
-            }
+            Target::GoogleBar => self.google_search(p, false),
+            Target::GoogleMic => self.google_search(p, true),
             Target::DateWidget => {
                 if let Some(a) = self.apps.iter().find(|a| a.pkg.contains("calendar")) {
                     let k = a.key.clone();
@@ -1253,9 +1293,11 @@ impl Ui {
 
     pub fn draw(&mut self, r: &mut Renderer, t: &mut Text) {
         self.redraw = false;
-        let key = (self.wall_time, self.colors, r.w, r.h);
+        // Le fond bouge lentement : 12 images par seconde suffisent.
+        let wall_t = (self.wall_time * 12.0).floor() / 12.0;
+        let key = (wall_t, self.colors, r.w, r.h);
         if key != self.last_wall {
-            r.render_wallpaper(self.wall_time, &self.colors);
+            r.render_wallpaper(wall_t, &self.colors);
             self.last_wall = key;
         }
         self.hits.clear();
@@ -1329,6 +1371,49 @@ impl Ui {
         r.line(x + 10.5 * dp, y + 10.5 * dp, x + 16.0 * dp, y + 16.0 * dp, 2.4 * dp, col);
     }
 
+    /// « G » de Google en quatre couleurs, dessiné par petits segments d'arc.
+    fn google_g(&self, r: &mut Renderer, cx: f32, cy: f32, rad: f32) {
+        const BLUE: Rgba = [0.26, 0.52, 0.96, 1.0];
+        const GREEN: Rgba = [0.20, 0.66, 0.33, 1.0];
+        const YELLOW: Rgba = [0.98, 0.74, 0.02, 1.0];
+        const RED: Rgba = [0.92, 0.26, 0.21, 1.0];
+        let lw = rad * 0.42;
+        r.rect(cx - rad * 1.55, cy - rad * 1.55, rad * 3.1, rad * 3.1, rad * 1.55, [1.0, 1.0, 1.0, 0.96]);
+        // Angles en degrés, sens horaire depuis « 3 h ».
+        let n = 28;
+        for i in 0..n {
+            let a0 = 8.0 + 300.0 * i as f32 / n as f32;
+            let a1 = 8.0 + 300.0 * (i + 1) as f32 / n as f32;
+            let mid = (a0 + a1) * 0.5;
+            let col = match mid {
+                m if m < 50.0 => BLUE,
+                m if m < 135.0 => GREEN,
+                m if m < 215.0 => YELLOW,
+                _ => RED,
+            };
+            let (r0, r1) = (a0.to_radians(), a1.to_radians());
+            r.line(cx + rad * r0.cos(), cy + rad * r0.sin(), cx + rad * r1.cos(), cy + rad * r1.sin(), lw, col);
+        }
+        r.line(cx + rad * 0.05, cy, cx + rad * 1.02, cy, lw, BLUE);
+    }
+
+    /// Icône micro.
+    fn mic(&self, r: &mut Renderer, cx: f32, cy: f32, c: Rgba) {
+        let d = self.dp;
+        r.rect(cx - 3.6 * d, cy - 9.5 * d, 7.2 * d, 12.5 * d, 3.6 * d, c);
+        let lw = 1.8 * d;
+        let n = 10;
+        for i in 0..n {
+            let a0 = std::f32::consts::PI * i as f32 / n as f32;
+            let a1 = std::f32::consts::PI * (i + 1) as f32 / n as f32;
+            let rr = 6.5 * d;
+            let oy = cy - 1.0 * d;
+            r.line(cx + rr * a0.cos(), oy + rr * a0.sin(), cx + rr * a1.cos(), oy + rr * a1.sin(), lw, c);
+        }
+        r.line(cx, cy + 5.5 * d, cx, cy + 9.0 * d, lw, c);
+        r.line(cx - 4.0 * d, cy + 9.0 * d, cx + 4.0 * d, cy + 9.0 * d, lw, c);
+    }
+
     fn draw_home(&mut self, r: &mut Renderer, t: &mut Text, p: f32) {
         if p > 0.995 {
             return;
@@ -1378,13 +1463,15 @@ impl Ui {
         r.xf = home_xf;
         r.alpha = 1.0;
 
-        // --- Géométrie dock / recherche ------------------------------------
-        let dock_h = 96.0 * dp;
-        let dock_y = h - self.bottom - 10.0 * dp - dock_h;
-        let dock_x = 10.0 * dp;
-        let dock_w = w - 20.0 * dp;
-        let pill_h = 38.0 * dp;
-        let pill_y = dock_y - 16.0 * dp - pill_h;
+        // --- Géométrie dock / barre Google ------------------------------------
+        // Dock compact : Appel, Messages, Caméra.
+        let dock_h = 90.0 * dp;
+        let dock_y = h - self.bottom - 12.0 * dp - dock_h;
+        let spacing = 92.0 * dp;
+        let dock_w = (spacing * DOCK as f32 + 26.0 * dp).min(w - 20.0 * dp);
+        let dock_x = w * 0.5 - dock_w * 0.5;
+        let pill_h = 56.0 * dp;
+        let pill_y = dock_y - 22.0 * dp - pill_h;
 
         // --- Grille d'apps -------------------------------------------------
         let favs: Vec<(usize, usize)> = self
@@ -1397,8 +1484,11 @@ impl Ui {
         let cw = (w - 28.0 * dp) / 4.0;
         let ch = 102.0 * dp;
         let isz = 62.0 * dp;
-        let gy0 = wy + ws + 28.0 * dp;
-        let max_rows = (((pill_y - 8.0 * dp - gy0) / ch).floor()).max(0.0) as usize;
+        // Apps calées au-dessus de la barre Google : à portée de pouce.
+        let top_min = wy + ws + 28.0 * dp;
+        let max_rows = (((pill_y - 8.0 * dp - top_min) / ch).floor()).max(0.0) as usize;
+        let rows = favs.len().saturating_sub(DOCK).div_ceil(4).min(max_rows);
+        let gy0 = (pill_y - 14.0 * dp - rows as f32 * ch).max(top_min);
         if favs.is_empty() {
             let gy = gy0 + 20.0 * dp;
             r.capture();
@@ -1410,12 +1500,15 @@ impl Ui {
             t.draw_centered(r, "pour l'ajouter à l'accueil", w * 0.5, gy + 44.0 * dp, 14.0 * dp, MEDIUM, [1.0, 1.0, 1.0, 0.75]);
         }
         let lfs = (12.0 * dp).round();
+        let grid_n = favs.len().saturating_sub(DOCK);
         for (n, &(fi, ai)) in favs.iter().skip(DOCK).enumerate() {
             let (row, col) = (n / 4, n % 4);
             if row >= max_rows {
                 break;
             }
-            let x = gx0 + col as f32 * cw;
+            // Rangée incomplète centrée (ex. 4 + 3 apps).
+            let in_row = (grid_n - row * 4).min(4);
+            let x = gx0 + (4 - in_row) as f32 * cw * 0.5 + col as f32 * cw;
             let y = gy0 + row as f32 * ch;
             let (asc, aal) = self.appear(self.appear_t0, 0.10 + n as f32 * 0.03, 0.55);
             r.alpha = aal;
@@ -1431,41 +1524,54 @@ impl Ui {
             }
         }
 
-        // --- Pilule « Rechercher » -----------------------------------------
-        let label = "Rechercher";
-        let fs = (15.0 * dp).round();
-        let pill_w = t.measure(label, fs, MEDIUM) + 62.0 * dp;
-        let pill_x = w * 0.5 - pill_w * 0.5;
+        // --- Barre de recherche Google en verre liquide -----------------------
+        let pill_x = 20.0 * dp;
+        let pill_w = w - 40.0 * dp;
         self.pill_rect = [pill_x, pill_y, pill_w, pill_h];
-        let morphing = self.from_pill && (self.sheet > 0.001 || self.sheet_target > 0.0);
-        let pa = self.press_of(Target::SearchPill);
-        let (asc, aal) = self.appear(self.appear_t0, 0.2, 0.6);
-        r.xf = Xform { s: sc * asc, cx: w * 0.5, cy: pill_y + pill_h * 0.5, tx: home_xf.tx, ty: 0.0 };
-        r.alpha = if morphing { 0.0 } else { aal };
-        r.shadow(pill_x, pill_y + 5.0 * dp, pill_w, pill_h, pill_h * 0.5, 14.0 * dp, [0.0, 0.0, 0.0, 0.18]);
+        let pa = self.press_of(Target::GoogleBar).max(self.press_of(Target::GoogleMic) * 0.4);
+        let (asc, aal) = self.appear(self.appear_t0, 0.18, 0.6);
+        r.xf = Xform { s: sc * (0.9 + 0.1 * asc) * (1.0 + 0.02 * pa), cx: w * 0.5, cy: pill_y + pill_h * 0.5, tx: home_xf.tx, ty: 0.0 };
+        r.alpha = aal;
+        r.shadow(pill_x, pill_y + 8.0 * dp, pill_w, pill_h, pill_h * 0.5, 20.0 * dp, [0.0, 0.0, 0.0, 0.22]);
         let mut g = Glass::new(pill_x, pill_y, pill_w, pill_h, pill_h * 0.5, dp);
-        g.bezel = 14.0 * dp;
-        g.refract = 14.0 * dp + 8.0 * dp * pa;
-        g.frost = 0.55;
-        g.tint = [0.0, 0.0, 0.03, 0.12 + 0.08 * pa];
+        g.bezel = 22.0 * dp;
+        g.refract = 22.0 * dp + 10.0 * dp * pa;
+        g.frost = 0.5;
+        g.wave = 1.8 * dp;
+        g.tint = [1.0, 1.0, 1.0, 0.10 + 0.08 * pa];
         r.glass(&g);
-        self.magnifier(r, pill_x + 20.0 * dp, pill_y + pill_h * 0.5 - 8.0 * dp, 1.0, WHITE);
-        t.draw(r, label, pill_x + 44.0 * dp, pill_y + pill_h * 0.5 - fs * 0.62, fs, MEDIUM, WHITE);
+        let gcx = pill_x + 32.0 * dp;
+        let gcy = pill_y + pill_h * 0.5;
+        self.google_g(r, gcx, gcy, 11.0 * dp);
+        let fs = (16.0 * dp).round();
+        t.draw(r, "Rechercher sur Google", pill_x + 56.0 * dp, gcy - fs * 0.64, fs, MEDIUM, [1.0, 1.0, 1.0, 0.92]);
+        // Micro : petite bulle de verre dans la barre.
+        let md = 40.0 * dp;
+        let (mx, my) = (pill_x + pill_w - md - 8.0 * dp, gcy - md * 0.5);
+        let mp = self.press_of(Target::GoogleMic);
+        let mut mg = Glass::new(mx, my, md, md, md * 0.5, dp);
+        mg.bezel = 14.0 * dp;
+        mg.refract = 12.0 * dp + 8.0 * dp * mp;
+        mg.frost = 0.3;
+        mg.tint = [1.0, 1.0, 1.0, 0.14 + 0.14 * mp];
+        r.capture();
+        r.glass(&mg);
+        self.mic(r, mx + md * 0.5, my + md * 0.5, WHITE);
         r.xf = home_xf;
         r.alpha = 1.0;
         if interactive {
-            self.hits.push(([pill_x - 10.0 * dp, pill_y - 6.0 * dp, pill_w + 20.0 * dp, pill_h + 12.0 * dp], Target::SearchPill));
+            self.hits.push(([pill_x, pill_y - 6.0 * dp, pill_w, pill_h + 12.0 * dp], Target::GoogleBar));
+            self.hits.push(([mx - 10.0 * dp, pill_y - 6.0 * dp, md + 18.0 * dp, pill_h + 12.0 * dp], Target::GoogleMic));
         }
 
         // --- Dock ------------------------------------------------------------
         let dock: Vec<(usize, usize)> = favs.iter().take(DOCK).copied().collect();
-        let spacing = dock_w / DOCK as f32;
         let start = dock_x + (dock_w - spacing * dock.len() as f32) * 0.5;
         let (dsc, dal) = self.appear(self.appear_t0, 0.12, 0.7);
         r.xf = Xform { s: sc * (0.85 + 0.15 * dsc), cx: w * 0.5, cy: dock_y + dock_h * 0.5, tx: home_xf.tx, ty: 0.0 };
         r.alpha = dal;
-        r.shadow(dock_x, dock_y + 12.0 * dp, dock_w, dock_h, 40.0 * dp, 30.0 * dp, [0.0, 0.0, 0.0, 0.25]);
-        let mut g = Glass::new(dock_x, dock_y, dock_w, dock_h, 40.0 * dp, dp);
+        r.shadow(dock_x, dock_y + 12.0 * dp, dock_w, dock_h, 38.0 * dp, 30.0 * dp, [0.0, 0.0, 0.0, 0.25]);
+        let mut g = Glass::new(dock_x, dock_y, dock_w, dock_h, 38.0 * dp, dp);
         g.bezel = 30.0 * dp;
         g.refract = 34.0 * dp;
         g.frost = 0.28;

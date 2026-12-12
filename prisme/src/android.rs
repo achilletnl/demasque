@@ -297,6 +297,10 @@ impl Platform for Jni {
 
     /// Ouvre une action système (ex. « android.settings.SETTINGS »), avec URI optionnelle.
     fn open(&self, action: &str, uri: Option<&str>) -> bool {
+        self.open_pkg(action, None, uri)
+    }
+
+    fn open_pkg(&self, action: &str, pkg: Option<&str>, uri: Option<&str>) -> bool {
         self.run("open", |env, act| {
             let a = env.new_string(action)?;
             let intent = match uri {
@@ -314,6 +318,10 @@ impl Platform for Jni {
                 None => env.new_object("android/content/Intent", "(Ljava/lang/String;)V", &[(&a).into()])?,
             };
             env.call_method(&intent, "setFlags", "(I)Landroid/content/Intent;", &[JValue::Int(FLAG_NEW_TASK)])?;
+            if let Some(p) = pkg {
+                let p = env.new_string(p)?;
+                env.call_method(&intent, "setPackage", "(Ljava/lang/String;)Landroid/content/Intent;", &[(&p).into()])?;
+            }
             Self::start(env, act, &intent)
         })
         .is_some()

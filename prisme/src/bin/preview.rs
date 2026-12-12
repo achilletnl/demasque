@@ -366,6 +366,9 @@ mod desktop {
                 ("France Info", "fr.francetv.apps.info"),
                 ("Kindle", "com.amazon.kindle"),
                 ("Amazon", "com.amazon.mShop.android.shopping"),
+                ("Google Wallet", "com.google.android.apps.walletnfcrel"),
+                ("Snapchat", "com.snapchat.android"),
+                ("Google", "com.google.android.googlequicksearchbox"),
             ],
         };
 
@@ -403,8 +406,8 @@ mod desktop {
         c.frames(2.5);
 
         // Appui long sur une icône du dock : menu avec flou.
-        let dock_cy = h - 50.0 - 10.0 * dp - 48.0 * dp;
-        let dock_x = (w - 20.0 * dp) / 4.0 * 0.5 + 10.0 * dp;
+        let dock_cy = h - 50.0 - 12.0 * dp - 45.0 * dp;
+        let dock_x = w * 0.5 - 92.0 * dp;
         c.ui.pointer_down(1, dock_x, dock_cy);
         c.frames(0.25);
         c.shot("a3-dock-goutte");
@@ -416,13 +419,14 @@ mod desktop {
         c.ui.key_back(&c.p);
         c.frames(0.5);
 
-        // Pilule « Rechercher » -> bibliothèque.
-        let pill_y = h - 50.0 - 10.0 * dp - 96.0 * dp - 16.0 * dp - 19.0 * dp;
-        c.ui.pointer_down(2, w * 0.5, pill_y);
-        c.ui.pointer_up(2, w * 0.5, pill_y, &c.p);
-        c.frames(0.16);
-        c.shot("a5-pilule");
-        c.ui.key_back(&c.p);
+        // Glisser vers le haut -> bibliothèque.
+        c.ui.pointer_down(2, w * 0.5, h * 0.62);
+        for k in 1..=8 {
+            c.ui.pointer_move(2, w * 0.5, h * 0.62 - k as f32 * 60.0, &c.p);
+            c.frames(0.01);
+        }
+        c.shot("a5-feuille");
+        c.ui.pointer_up(2, w * 0.5, h * 0.62 - 480.0, &c.p);
         c.frames(1.3);
         c.shot("3-bibliotheque");
 

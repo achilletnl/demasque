@@ -52,7 +52,7 @@ fn android_main(app: android_activity::AndroidApp) {
             Duration::ZERO
         } else {
             // Accueil visible : on réveille souvent pour suivre l'inclinaison.
-            Duration::from_millis(if active { 120 } else { 1000 })
+            Duration::from_millis(if active { 200 } else { 1000 })
         };
 
         app.poll_events(Some(timeout), |event| {
