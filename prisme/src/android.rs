@@ -171,13 +171,35 @@ impl Platform for Jni {
                 )?
                 .l()?;
             let canvas = env.new_object("android/graphics/Canvas", "(Landroid/graphics/Bitmap;)V", &[(&bmp).into()])?;
-            env.call_method(
-                &d,
-                "setBounds",
-                "(IIII)V",
-                &[JValue::Int(0), JValue::Int(0), JValue::Int(size), JValue::Int(size)],
-            )?;
-            env.call_method(&d, "draw", "(Landroid/graphics/Canvas;)V", &[(&canvas).into()])?;
+            // Icône adaptative : on dessine nous-mêmes fond + premier plan sur toute la
+            // surface (sans le masque du système) ; Prisme applique sa forme « squircle ».
+            let adaptive = env.is_instance_of(&d, "android/graphics/drawable/AdaptiveIconDrawable")?;
+            let draw = |env: &mut JNIEnv, dr: &JObject, l: i32, t: i32, r: i32, b: i32| -> R<()> {
+                if dr.is_null() {
+                    return Ok(());
+                }
+                env.call_method(
+                    dr,
+                    "setBounds",
+                    "(IIII)V",
+                    &[JValue::Int(l), JValue::Int(t), JValue::Int(r), JValue::Int(b)],
+                )?;
+                env.call_method(dr, "draw", "(Landroid/graphics/Canvas;)V", &[(&canvas).into()])?;
+                Ok(())
+            };
+            if adaptive {
+                // Calques de 108 dp dont 72 dp visibles : on déborde de 25 % de chaque côté.
+                let e = size / 4;
+                let bg = env.call_method(&d, "getBackground", "()Landroid/graphics/drawable/Drawable;", &[])?.l()?;
+                let fg = env.call_method(&d, "getForeground", "()Landroid/graphics/drawable/Drawable;", &[])?.l()?;
+                draw(env, &bg, -e, -e, size + e, size + e)?;
+                draw(env, &fg, -e, -e, size + e, size + e)?;
+            } else {
+                // Ancienne icône : posée sur une plaque blanche, comme sur iOS.
+                env.call_method(&canvas, "drawColor", "(I)V", &[JValue::Int(-1)])?;
+                let m = size / 8;
+                draw(env, &d, m, m, size - m, size - m)?;
+            }
             let n = (size * size) as usize;
             let arr = env.new_int_array(n as i32)?;
             env.call_method(

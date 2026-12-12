@@ -15,15 +15,17 @@ use std::path::PathBuf;
 use std::time::Instant;
 
 const WHITE: Rgba = [1.0, 1.0, 1.0, 1.0];
-const MAX_FAVS: usize = 14;
+const MAX_FAVS: usize = 24;
+const DOCK: usize = 4;
 
-pub const THEMES: [(&str, [[f32; 3]; 4]); 6] = [
-    ("Aurore", [[0.36, 0.13, 0.72], [0.93, 0.32, 0.62], [0.13, 0.40, 0.95], [0.98, 0.63, 0.36]]),
-    ("Lagon", [[0.02, 0.30, 0.50], [0.08, 0.70, 0.72], [0.12, 0.22, 0.65], [0.50, 0.88, 0.78]]),
-    ("Braise", [[0.50, 0.07, 0.20], [0.97, 0.43, 0.15], [0.32, 0.05, 0.42], [1.00, 0.72, 0.30]]),
-    ("Forêt", [[0.03, 0.28, 0.20], [0.30, 0.65, 0.32], [0.04, 0.18, 0.32], [0.75, 0.82, 0.42]]),
-    ("Minuit", [[0.03, 0.04, 0.12], [0.22, 0.12, 0.48], [0.04, 0.14, 0.34], [0.55, 0.30, 0.78]]),
-    ("Sorbet", [[0.95, 0.45, 0.55], [0.55, 0.45, 0.95], [1.00, 0.70, 0.45], [0.35, 0.75, 0.90]]),
+/// Thèmes : fond profond + 4 couleurs de couches.
+pub const THEMES: [(&str, [[f32; 3]; 5]); 6] = [
+    ("Aurore", [[0.04, 0.02, 0.12], [0.33, 0.12, 0.82], [0.86, 0.22, 0.62], [1.00, 0.45, 0.32], [1.00, 0.74, 0.36]]),
+    ("Océan", [[0.01, 0.03, 0.10], [0.04, 0.22, 0.62], [0.00, 0.50, 0.86], [0.08, 0.78, 0.80], [0.55, 0.95, 0.88]]),
+    ("Braise", [[0.08, 0.01, 0.03], [0.50, 0.04, 0.14], [0.92, 0.18, 0.14], [1.00, 0.50, 0.10], [1.00, 0.80, 0.32]]),
+    ("Jade", [[0.01, 0.06, 0.05], [0.02, 0.32, 0.28], [0.06, 0.58, 0.40], [0.42, 0.80, 0.34], [0.86, 0.95, 0.52]]),
+    ("Minuit", [[0.01, 0.01, 0.04], [0.09, 0.07, 0.30], [0.24, 0.11, 0.55], [0.46, 0.20, 0.78], [0.78, 0.46, 0.96]]),
+    ("Rosé", [[0.12, 0.03, 0.09], [0.68, 0.22, 0.50], [0.95, 0.45, 0.58], [1.00, 0.66, 0.62], [1.00, 0.86, 0.76]]),
 ];
 
 const DAYS: [&str; 7] = ["dimanche", "lundi", "mardi", "mercredi", "jeudi", "vendredi", "samedi"];
@@ -36,11 +38,9 @@ enum Target {
     None,
     HomeBg,
     Clock,
-    Battery,
+    DateWidget,
     Fav(usize),
-    DockApps,
-    DockSettings,
-    DockTheme,
+    SearchPill,
     LibBg,
     LibApp(usize),
     Scrubber,
@@ -64,8 +64,8 @@ enum Action {
 }
 
 struct Menu {
-    title: String,
-    icon: Option<String>,
+    /// Icône « soulevée » au-dessus du flou : (rectangle, index de l'app).
+    lift: Option<([f32; 4], usize)>,
     items: Vec<(String, Action, bool)>,
     ax: f32,
     ay: f32,
@@ -141,7 +141,8 @@ pub struct Ui {
     favorites: Vec<String>,
     usage: HashMap<String, u32>,
     theme: usize,
-    colors: [[f32; 3]; 4],
+    colors: [[f32; 3]; 5],
+    icon_rects: Vec<(Target, [f32; 4])>,
     cfg_path: Option<PathBuf>,
     has_cfg: bool,
     sheet: f32,
@@ -165,7 +166,7 @@ pub struct Ui {
     scrub: Option<(char, f32)>,
     swipe_dx: f32,
     last_minute: i32,
-    last_wall: (f32, [[f32; 3]; 4], i32, i32),
+    last_wall: (f32, [[f32; 3]; 5], i32, i32),
     launched: bool,
     metrics_ok: bool,
     pub redraw: bool,
@@ -246,6 +247,7 @@ impl Ui {
             usage: HashMap::new(),
             theme: 0,
             colors: THEMES[0].1,
+            icon_rects: vec![],
             cfg_path: cfg_dir.map(|d| d.join("prisme.cfg")),
             has_cfg: false,
             sheet: 0.0,
@@ -284,7 +286,7 @@ impl Ui {
             scrub: None,
             swipe_dx: 0.0,
             last_minute: -1,
-            last_wall: (-1.0, [[0.0; 3]; 4], 0, 0),
+            last_wall: (-1.0, [[0.0; 3]; 5], 0, 0),
             launched: false,
             metrics_ok: false,
             redraw: true,
@@ -541,8 +543,8 @@ impl Ui {
         self.redraw = true;
     }
 
-    fn open_menu(&mut self, title: String, icon: Option<String>, items: Vec<(String, Action, bool)>, x: f32, y: f32) {
-        self.menu = Some(Menu { title, icon, items, ax: x, ay: y, t: 0.0, closing: false });
+    fn open_menu(&mut self, lift: Option<([f32; 4], usize)>, items: Vec<(String, Action, bool)>, x: f32, y: f32) {
+        self.menu = Some(Menu { lift, items, ax: x, ay: y, t: 0.0, closing: false });
         self.wake(1.0);
     }
 
@@ -585,8 +587,9 @@ impl Ui {
         }
         items.push(("Infos sur l'app".to_string(), Action::Info(pkg.clone()), false));
         items.push(("Désinstaller".to_string(), Action::Uninstall(pkg), true));
-        let title = a.label.clone();
-        self.open_menu(title, Some(key), items, x, y);
+        let target = self.touch.target;
+        let lift = self.icon_rects.iter().rev().find(|(t, _)| *t == target).map(|(_, r)| (*r, i));
+        self.open_menu(lift, items, x, y);
     }
 
     fn home_menu(&mut self, x: f32, y: f32) {
@@ -596,7 +599,7 @@ impl Ui {
             ("Launcher par défaut".to_string(), Action::HomeSettings, false),
             ("Réglages du téléphone".to_string(), Action::Settings, false),
         ];
-        self.open_menu("Prisme".to_string(), None, items, x, y);
+        self.open_menu(None, items, x, y);
     }
 
     // ------------------------------------------------------------------ cycle de vie
@@ -1060,16 +1063,19 @@ impl Ui {
                 let k = self.apps[i].key.clone();
                 self.launch(p, &k);
             }
-            Target::DockApps => self.open_sheet(),
-            Target::DockSettings => {
-                p.open("android.settings.SETTINGS", None);
+            Target::SearchPill => {
+                self.open_sheet();
+                self.search_on = true;
+                p.show_keyboard(true);
             }
-            Target::DockTheme => self.set_theme(self.theme + 1),
+            Target::DateWidget => {
+                if let Some(a) = self.apps.iter().find(|a| a.pkg.contains("calendar")) {
+                    let k = a.key.clone();
+                    self.launch(p, &k);
+                }
+            }
             Target::Clock => {
                 p.open("android.intent.action.SHOW_ALARMS", None);
-            }
-            Target::Battery => {
-                p.open("android.intent.action.POWER_USAGE_SUMMARY", None);
             }
             Target::SearchBar => {
                 self.search_on = true;
@@ -1110,7 +1116,7 @@ impl Ui {
                 p.haptic(18);
                 self.app_menu(i, x, y, false);
             }
-            Target::HomeBg | Target::Clock => {
+            Target::HomeBg | Target::Clock | Target::DateWidget => {
                 p.haptic(18);
                 self.home_menu(x, y);
             }
@@ -1128,14 +1134,57 @@ impl Ui {
             self.last_wall = key;
         }
         self.hits.clear();
+        self.icon_rects.clear();
         self.lib = self.compute_lib();
         let p = self.sheet.clamp(0.0, 1.0);
-        r.begin_frame(1.0 - 0.18 * ease_out(p));
+        r.dp = self.dp;
+        // La lumière tourne doucement : les reflets « vivent » comme sur iOS.
+        let th = 0.55 + 0.25 * (self.wall_time * 0.35).sin() - 0.4 * p;
+        r.light_dir = [-th.sin(), th.cos()];
+        r.begin_frame(1.0);
         self.draw_home(r, t, p);
         self.draw_library(r, t, p);
         self.draw_menu(r, t);
         self.draw_toast(r, t);
         r.end_frame();
+    }
+
+    fn accent(&self) -> Rgba {
+        let c = self.colors[4];
+        [c[0], c[1], c[2], 1.0]
+    }
+
+    fn press_of(&self, tg: Target) -> f32 {
+        if self.touch.target == tg && self.menu.is_none() {
+            self.press_amt
+        } else {
+            0.0
+        }
+    }
+
+    /// Icône d'app : forme « squircle », ombre douce et liseré de verre.
+    #[allow(clippy::too_many_arguments)]
+    fn draw_icon(&mut self, r: &mut Renderer, t: &mut Text, ai: usize, x: f32, y: f32, size: f32, tg: Option<Target>) {
+        if let Some(tg) = tg {
+            self.icon_rects.push((tg, [x, y, size, size]));
+        }
+        let rad = size * 0.235;
+        r.shadow(x, y + size * 0.07, size, size, rad, size * 0.16, [0.0, 0.0, 0.0, 0.30]);
+        let a = &self.apps[ai];
+        if let Some(slot) = self.icons.get(&a.key) {
+            r.icon(*slot, x, y, size, rad, 1.0);
+        } else {
+            r.rect(x, y, size, size, rad, [1.0, 1.0, 1.0, 0.25]);
+            let s = a.label.chars().next().map(|c| c.to_uppercase().to_string()).unwrap_or_default();
+            t.draw_centered(r, &s, x + size * 0.5, y + size * 0.5 - size * 0.27, size * 0.42, BOLD, WHITE);
+        }
+        r.stroke(x, y, size, size, rad, (0.9 * self.dp).max(1.0), [1.0, 1.0, 1.0, 0.22]);
+    }
+
+    fn magnifier(&self, r: &mut Renderer, x: f32, y: f32, k: f32, col: Rgba) {
+        let dp = self.dp * k;
+        r.stroke(x, y, 13.0 * dp, 13.0 * dp, 6.5 * dp, 2.0 * dp, col);
+        r.line(x + 10.5 * dp, y + 10.5 * dp, x + 16.0 * dp, y + 16.0 * dp, 2.4 * dp, col);
     }
 
     fn draw_home(&mut self, r: &mut Renderer, t: &mut Text, p: f32) {
@@ -1144,208 +1193,201 @@ impl Ui {
         }
         let dp = self.dp;
         let (w, h) = (self.w, self.h);
-        r.alpha = (1.0 - p * 1.4).clamp(0.0, 1.0);
-        r.xf = Xform { s: 1.0 - 0.07 * p, cx: w * 0.5, cy: h * 0.45, tx: self.swipe_dx * 0.08, ty: -36.0 * dp * p };
+        let sc = 1.0 - 0.05 * ease_out(p);
+        r.xf = Xform { s: sc, cx: w * 0.5, cy: h * 0.5, tx: self.swipe_dx * 0.1, ty: 0.0 };
         let interactive = p < 0.02 && self.menu.is_none();
         if interactive {
             self.hits.push(([0.0, 0.0, w, h], Target::HomeBg));
         }
 
-        // Horloge.
-        let lt = local_time();
-        let time = format!("{:02}:{:02}", lt.hour, lt.min);
-        let clock_y = self.top + 34.0 * dp;
-        t.draw_shadowed(r, &time, w * 0.5, clock_y, 92.0 * dp, LIGHT, WHITE, dp * 1.5);
-        let date = format!("{} {} {}", DAYS[lt.wday], lt.mday, MONTHS[lt.mon]);
-        let date = {
-            let mut c = date.chars();
-            c.next().map(|f| f.to_uppercase().collect::<String>() + c.as_str()).unwrap_or_default()
-        };
-        let date_y = clock_y + 112.0 * dp;
-        t.draw_shadowed(r, &date, w * 0.5, date_y, 18.0 * dp, MEDIUM, [1.0, 1.0, 1.0, 0.92], dp);
-        if interactive {
-            self.hits.push(([w * 0.5 - 150.0 * dp, clock_y, 300.0 * dp, 140.0 * dp], Target::Clock));
-        }
-
-        // Puce batterie en verre.
-        let mut chip_bottom = date_y + 34.0 * dp;
-        if let Some((pct, charging)) = self.battery {
-            let label = format!("{pct}\u{202f}%");
-            let tw = t.measure(&label, (13.0 * dp).round(), MEDIUM);
-            let cw = tw + 52.0 * dp;
-            let ch = 30.0 * dp;
-            let cx = w * 0.5 - cw * 0.5;
-            let cy = date_y + 36.0 * dp;
-            let mut g = Glass::new(cx, cy, cw, ch, ch * 0.5, dp);
-            g.bezel = 9.0 * dp;
-            g.refract = 9.0 * dp;
-            g.frost = 0.6;
+        // --- Widgets en verre --------------------------------------------
+        let pad = 20.0 * dp;
+        let gap = 16.0 * dp;
+        let ws = ((w - 2.0 * pad - gap) * 0.5).min(200.0 * dp);
+        let wx0 = w * 0.5 - ws - gap * 0.5;
+        let wx1 = w * 0.5 + gap * 0.5;
+        let wy = self.top + 14.0 * dp;
+        let wrad = 28.0 * dp;
+        for (x, tg) in [(wx0, Target::Clock), (wx1, Target::DateWidget)] {
+            let pa = self.press_of(tg);
+            let grow = 1.0 + 0.03 * pa;
+            let (gx, gy, gs) = (x - ws * (grow - 1.0) * 0.5, wy - ws * (grow - 1.0) * 0.5, ws * grow);
+            r.shadow(gx, gy + 10.0 * dp, gs, gs, wrad, 26.0 * dp, [0.0, 0.0, 0.0, 0.22]);
+            let mut g = Glass::new(gx, gy, gs, gs, wrad, dp);
+            g.bezel = 24.0 * dp;
+            g.refract = 22.0 * dp + 10.0 * dp * pa;
+            g.frost = 0.72;
+            g.tint = [0.0, 0.0, 0.03, 0.14];
             r.glass(&g);
-            let bx = cx + 14.0 * dp;
-            let by = cy + ch * 0.5 - 5.5 * dp;
-            r.stroke(bx, by, 20.0 * dp, 11.0 * dp, 3.0 * dp, 1.3 * dp, [1.0, 1.0, 1.0, 0.85]);
-            r.rect(bx + 20.5 * dp, by + 3.5 * dp, 2.0 * dp, 4.0 * dp, 1.0 * dp, [1.0, 1.0, 1.0, 0.85]);
-            let fill = (pct.clamp(0, 100) as f32 / 100.0) * 16.0 * dp;
-            let col = if charging {
-                [0.45, 1.0, 0.55, 1.0]
-            } else if pct <= 20 {
-                [1.0, 0.4, 0.35, 1.0]
-            } else {
-                WHITE
-            };
-            r.rect(bx + 2.0 * dp, by + 2.0 * dp, fill, 7.0 * dp, 1.5 * dp, col);
-            t.draw(r, &label, bx + 28.0 * dp, cy + ch * 0.5 - 8.0 * dp, 13.0 * dp, MEDIUM, WHITE);
             if interactive {
-                self.hits.push(([cx, cy, cw, ch], Target::Battery));
+                self.hits.push(([x, wy, ws, ws], tg));
             }
-            chip_bottom = cy + ch;
         }
+        let lt = local_time();
+        self.draw_clock(r, wx0 + ws * 0.5, wy + ws * 0.5, ws * 0.40, &lt);
+        self.draw_date(r, t, wx1, wy, ws, &lt);
 
-        // Dock.
-        let dock_h = 70.0 * dp;
-        let dock_y = h - self.bottom - 16.0 * dp - dock_h;
-        let dock_x = 18.0 * dp;
-        let dock_w = w - 36.0 * dp;
+        // --- Géométrie dock / recherche ------------------------------------
+        let dock_h = 96.0 * dp;
+        let dock_y = h - self.bottom - 10.0 * dp - dock_h;
+        let dock_x = 10.0 * dp;
+        let dock_w = w - 20.0 * dp;
+        let pill_h = 38.0 * dp;
+        let pill_y = dock_y - 16.0 * dp - pill_h;
 
-        // Favoris en nid d'abeille.
+        // --- Grille d'apps -------------------------------------------------
         let favs: Vec<(usize, usize)> = self
             .favorites
             .iter()
             .enumerate()
             .filter_map(|(fi, k)| self.app_index(k).map(|ai| (fi, ai)))
             .collect();
-        let area_top = chip_bottom + 26.0 * dp;
-        let area_bot = dock_y - 18.0 * dp;
-        let d = (70.0 * dp).min(w / 5.2);
-        let row_h = d + 34.0 * dp;
-        let max_rows = (((area_bot - area_top) / row_h).floor() as usize).max(1);
-        let mut rows: Vec<usize> = vec![];
-        let mut left = favs.len();
-        let mut wide = favs.len() > 3 && favs.len() % 7 != 3;
-        while left > 0 && rows.len() < max_rows {
-            let n = (if wide { 4 } else { 3 }).min(left);
-            rows.push(n);
-            left -= n;
-            wide = !wide;
-        }
-        let total_h = rows.len() as f32 * row_h;
-        // Bloc aligné vers le bas : les favoris restent à portée du pouce.
-        let mut y = area_top + ((area_bot - area_top) - total_h).max(0.0) * 0.8;
-        let spacing = d * 1.32;
-        let mut k = 0;
+        let gx0 = 14.0 * dp;
+        let cw = (w - 28.0 * dp) / 4.0;
+        let ch = 102.0 * dp;
+        let isz = 62.0 * dp;
+        let gy0 = wy + ws + 28.0 * dp;
+        let max_rows = (((pill_y - 8.0 * dp - gy0) / ch).floor()).max(0.0) as usize;
         if favs.is_empty() {
-            let gy = (area_top + area_bot) * 0.5 - 40.0 * dp;
-            let mut g = Glass::new(36.0 * dp, gy, w - 72.0 * dp, 80.0 * dp, 26.0 * dp, dp);
+            let gy = gy0 + 20.0 * dp;
+            r.capture();
+            let mut g = Glass::new(28.0 * dp, gy, w - 56.0 * dp, 84.0 * dp, 28.0 * dp, dp);
             g.frost = 0.7;
+            g.tint = [0.0, 0.0, 0.03, 0.14];
             r.glass(&g);
             t.draw_centered(r, "Maintenez une app dans la bibliothèque", w * 0.5, gy + 20.0 * dp, 14.0 * dp, MEDIUM, WHITE);
-            t.draw_centered(r, "pour l'épingler ici", w * 0.5, gy + 42.0 * dp, 14.0 * dp, MEDIUM, WHITE);
+            t.draw_centered(r, "pour l'ajouter à l'accueil", w * 0.5, gy + 44.0 * dp, 14.0 * dp, MEDIUM, [1.0, 1.0, 1.0, 0.75]);
         }
-        for n in rows {
-            let row_w = (n as f32 - 1.0) * spacing;
-            for j in 0..n {
-                let (fi, ai) = favs[k];
-                k += 1;
-                let cx = w * 0.5 - row_w * 0.5 + j as f32 * spacing;
-                let bob = (self.wall_time * 0.9 + fi as f32 * 1.7).sin() * 2.0 * dp;
-                let cy = y + d * 0.5 + bob;
-                let pressed = self.touch.target == Target::Fav(fi) && self.menu.is_none();
-                let pa = if pressed { self.press_amt } else { 0.0 };
-                let dd = d * (1.0 + 0.08 * pa);
-                r.shadow(cx - dd * 0.5, cy - dd * 0.5 + 6.0 * dp, dd, dd, dd * 0.5, 14.0 * dp, [0.0, 0.0, 0.0, 0.22]);
-                let mut g = Glass::new(cx - dd * 0.5, cy - dd * 0.5, dd, dd, dd * 0.5, dp);
-                g.bezel = dd * 0.32;
-                g.refract = 11.0 * dp + 10.0 * dp * pa;
-                g.frost = 0.2;
-                g.tint = [1.0, 1.0, 1.0, 0.04 + 0.06 * pa];
-                r.glass(&g);
-                let isz = dd * 0.68;
-                self.draw_app_icon(r, t, ai, cx - isz * 0.5, cy - isz * 0.5, isz);
-                let label = t.ellipsize(&self.apps[ai].label, (12.0 * dp).round(), MEDIUM, spacing - 4.0 * dp);
-                t.draw_shadowed(r, &label, cx, cy + dd * 0.5 + 6.0 * dp, 12.0 * dp, MEDIUM, WHITE, dp);
-                if interactive {
-                    self.hits.push(([cx - spacing * 0.5, cy - d * 0.5, spacing, row_h], Target::Fav(fi)));
-                }
+        let lfs = (12.0 * dp).round();
+        for (n, &(fi, ai)) in favs.iter().skip(DOCK).enumerate() {
+            let (row, col) = (n / 4, n % 4);
+            if row >= max_rows {
+                break;
             }
-            y += row_h;
+            let x = gx0 + col as f32 * cw;
+            let y = gy0 + row as f32 * ch;
+            let sz = isz * (1.0 - 0.1 * self.press_of(Target::Fav(fi)));
+            let ix = x + cw * 0.5 - sz * 0.5;
+            let iy = y + 4.0 * dp + (isz - sz) * 0.5;
+            self.draw_icon(r, t, ai, ix, iy, sz, Some(Target::Fav(fi)));
+            let label = t.ellipsize(&self.apps[ai].label, lfs, MEDIUM, cw - 8.0 * dp);
+            t.draw_shadowed(r, &label, x + cw * 0.5, y + 4.0 * dp + isz + 7.0 * dp, lfs, MEDIUM, WHITE, dp);
+            if interactive {
+                self.hits.push(([x, y, cw, ch], Target::Fav(fi)));
+            }
         }
 
-        // Dock flottant.
-        r.shadow(dock_x, dock_y + 8.0 * dp, dock_w, dock_h, dock_h * 0.5, 22.0 * dp, [0.0, 0.0, 0.0, 0.25]);
-        let mut g = Glass::new(dock_x, dock_y, dock_w, dock_h, dock_h * 0.5, dp);
-        g.bezel = 22.0 * dp;
-        g.refract = 26.0 * dp;
-        g.frost = 0.45;
+        // --- Pilule « Rechercher » -----------------------------------------
+        let label = "Rechercher";
+        let fs = (15.0 * dp).round();
+        let pill_w = t.measure(label, fs, MEDIUM) + 62.0 * dp;
+        let pill_x = w * 0.5 - pill_w * 0.5;
+        let pa = self.press_of(Target::SearchPill);
+        r.shadow(pill_x, pill_y + 5.0 * dp, pill_w, pill_h, pill_h * 0.5, 14.0 * dp, [0.0, 0.0, 0.0, 0.18]);
+        let mut g = Glass::new(pill_x, pill_y, pill_w, pill_h, pill_h * 0.5, dp);
+        g.bezel = 14.0 * dp;
+        g.refract = 14.0 * dp + 8.0 * dp * pa;
+        g.frost = 0.55;
+        g.tint = [0.0, 0.0, 0.03, 0.12 + 0.08 * pa];
         r.glass(&g);
-        let btn = 52.0 * dp;
-        let by = dock_y + (dock_h - btn) * 0.5;
-        // Bouton réglages.
-        let sx = dock_x + 9.0 * dp;
-        let pr = |tg: Target, s: &Ui| if s.touch.target == tg { s.press_amt } else { 0.0 };
-        let p_set = pr(Target::DockSettings, self);
-        r.rect(sx, by, btn, btn, btn * 0.5, [1.0, 1.0, 1.0, 0.10 + 0.12 * p_set]);
-        let (ix, iy) = (sx + btn * 0.5, by + btn * 0.5);
-        for (row, knob) in [(-5.0f32, 4.0f32), (5.0, -4.0)] {
-            r.rect(ix - 10.0 * dp, iy + row * dp - 1.0 * dp, 20.0 * dp, 2.0 * dp, 1.0 * dp, WHITE);
-            r.rect(ix + knob * dp - 3.5 * dp, iy + row * dp - 3.5 * dp, 7.0 * dp, 7.0 * dp, 3.5 * dp, WHITE);
-        }
-        // Bouton thème : trois pastilles du thème suivant.
-        let tx = dock_x + dock_w - 9.0 * dp - btn;
-        let p_th = pr(Target::DockTheme, self);
-        r.rect(tx, by, btn, btn, btn * 0.5, [1.0, 1.0, 1.0, 0.10 + 0.12 * p_th]);
-        let next = THEMES[(self.theme + 1) % THEMES.len()].1;
-        let (qx, qy) = (tx + btn * 0.5, by + btn * 0.5);
-        for (i, (ox, oy)) in [(-5.5f32, 4.0f32), (5.5, 4.0), (0.0, -5.0)].iter().enumerate() {
-            let c = next[i + 1];
-            r.rect(qx + ox * dp - 5.5 * dp, qy + oy * dp - 5.5 * dp, 11.0 * dp, 11.0 * dp, 5.5 * dp, [c[0], c[1], c[2], 1.0]);
-            r.stroke(qx + ox * dp - 5.5 * dp, qy + oy * dp - 5.5 * dp, 11.0 * dp, 11.0 * dp, 5.5 * dp, 1.0 * dp, [1.0, 1.0, 1.0, 0.8]);
-        }
-        // Pilule centrale « Apps ».
-        let ax = sx + btn + 8.0 * dp;
-        let aw = tx - 8.0 * dp - ax;
-        let p_ap = pr(Target::DockApps, self);
-        r.rect(ax, by, aw, btn, btn * 0.5, [1.0, 1.0, 1.0, 0.14 + 0.12 * p_ap]);
-        let label = "Toutes les apps";
-        let lw = t.measure(label, (15.0 * dp).round(), BOLD);
-        let gx = ax + aw * 0.5 - (lw + 26.0 * dp) * 0.5;
-        let gy = by + btn * 0.5 - 8.0 * dp;
-        for (ox, oy) in [(0.0f32, 0.0f32), (9.0, 0.0), (0.0, 9.0), (9.0, 9.0)] {
-            r.rect(gx + ox * dp, gy + oy * dp, 7.0 * dp, 7.0 * dp, 2.2 * dp, WHITE);
-        }
-        t.draw(r, label, gx + 26.0 * dp, by + btn * 0.5 - 10.0 * dp, 15.0 * dp, BOLD, WHITE);
+        self.magnifier(r, pill_x + 20.0 * dp, pill_y + pill_h * 0.5 - 8.0 * dp, 1.0, WHITE);
+        t.draw(r, label, pill_x + 44.0 * dp, pill_y + pill_h * 0.5 - fs * 0.62, fs, MEDIUM, WHITE);
         if interactive {
-            self.hits.push(([sx, by, btn, btn], Target::DockSettings));
-            self.hits.push(([tx, by, btn, btn], Target::DockTheme));
-            self.hits.push(([ax, by, aw, btn], Target::DockApps));
+            self.hits.push(([pill_x - 10.0 * dp, pill_y - 6.0 * dp, pill_w + 20.0 * dp, pill_h + 12.0 * dp], Target::SearchPill));
         }
 
-        // Poignée « glisser vers le haut ».
-        let hy = dock_y - 12.0 * dp;
-        r.rect(w * 0.5 - 18.0 * dp, hy, 36.0 * dp, 4.0 * dp, 2.0 * dp, [1.0, 1.0, 1.0, 0.45]);
+        // --- Dock ------------------------------------------------------------
+        r.shadow(dock_x, dock_y + 12.0 * dp, dock_w, dock_h, 40.0 * dp, 30.0 * dp, [0.0, 0.0, 0.0, 0.25]);
+        let mut g = Glass::new(dock_x, dock_y, dock_w, dock_h, 40.0 * dp, dp);
+        g.bezel = 30.0 * dp;
+        g.refract = 34.0 * dp;
+        g.frost = 0.28;
+        g.tint = [1.0, 1.0, 1.0, 0.05];
+        r.glass(&g);
+        let dock: Vec<(usize, usize)> = favs.iter().take(DOCK).copied().collect();
+        let spacing = dock_w / DOCK as f32;
+        let start = dock_x + (dock_w - spacing * dock.len() as f32) * 0.5;
+        for (k, (fi, ai)) in dock.into_iter().enumerate() {
+            let cx = start + spacing * (k as f32 + 0.5);
+            let cy = dock_y + dock_h * 0.5;
+            let sz = isz * (1.0 - 0.1 * self.press_of(Target::Fav(fi)));
+            self.draw_icon(r, t, ai, cx - sz * 0.5, cy - sz * 0.5, sz, Some(Target::Fav(fi)));
+            if interactive {
+                self.hits.push(([cx - spacing * 0.5, dock_y, spacing, dock_h], Target::Fav(fi)));
+            }
+        }
 
         r.alpha = 1.0;
         r.xf = Xform::ID;
     }
 
-    fn draw_app_icon(&self, r: &mut Renderer, t: &mut Text, ai: usize, x: f32, y: f32, size: f32) {
-        let a = &self.apps[ai];
-        if let Some(slot) = self.icons.get(&a.key) {
-            r.icon(*slot, x, y, size, size * 0.5, 1.0);
-        } else {
-            r.rect(x, y, size, size, size * 0.5, [1.0, 1.0, 1.0, 0.22]);
-            let s = a.label.chars().next().map(|c| c.to_uppercase().to_string()).unwrap_or_default();
-            t.draw_centered(r, &s, x + size * 0.5, y + size * 0.5 - size * 0.27, size * 0.42, BOLD, WHITE);
+    /// Horloge analogique (widget de gauche).
+    fn draw_clock(&self, r: &mut Renderer, cx: f32, cy: f32, rad: f32, lt: &LocalTime) {
+        let dp = self.dp;
+        let pi = std::f32::consts::PI;
+        for i in 0..12 {
+            let a = i as f32 * pi / 6.0;
+            let major = i % 3 == 0;
+            let (r0, r1) = (rad * 0.94, rad * if major { 0.74 } else { 0.83 });
+            let (s, c) = (a.sin(), a.cos());
+            r.line(
+                cx + s * r1,
+                cy - c * r1,
+                cx + s * r0,
+                cy - c * r0,
+                if major { 3.4 * dp } else { 2.0 * dp },
+                [1.0, 1.0, 1.0, if major { 0.95 } else { 0.5 }],
+            );
+        }
+        let ah = ((lt.hour % 12) as f32 + lt.min as f32 / 60.0) * pi / 6.0;
+        let am = lt.min as f32 * pi / 30.0;
+        let hand = |r: &mut Renderer, a: f32, len: f32, wdt: f32, col: Rgba| {
+            let (s, c) = (a.sin(), a.cos());
+            let tail = rad * 0.10;
+            r.line(cx - s * tail, cy + c * tail + 2.0 * dp, cx + s * len, cy - c * len + 2.0 * dp, wdt, [0.0, 0.0, 0.0, 0.25]);
+            r.line(cx - s * tail, cy + c * tail, cx + s * len, cy - c * len, wdt, col);
+        };
+        hand(r, ah, rad * 0.50, 6.5 * dp, WHITE);
+        hand(r, am, rad * 0.80, 4.5 * dp, WHITE);
+        let d = 11.0 * dp;
+        r.rect(cx - d * 0.5, cy - d * 0.5, d, d, d * 0.5, WHITE);
+        let d2 = 4.5 * dp;
+        r.rect(cx - d2 * 0.5, cy - d2 * 0.5, d2, d2, d2 * 0.5, self.accent());
+    }
+
+    /// Widget date + batterie (à droite).
+    fn draw_date(&self, r: &mut Renderer, t: &mut Text, x: f32, y: f32, ws: f32, lt: &LocalTime) {
+        let k = ws / (178.0 * self.dp);
+        let dp = self.dp * k;
+        let px = x + 18.0 * dp;
+        t.draw(r, &DAYS[lt.wday].to_uppercase(), px, y + 18.0 * dp, 13.0 * dp, BOLD, self.accent());
+        t.draw(r, &lt.mday.to_string(), px - 3.0 * dp, y + 30.0 * dp, 64.0 * dp, LIGHT, WHITE);
+        let month = MONTHS[lt.mon];
+        let month = month[..1].to_uppercase() + &month[1..];
+        t.draw(r, &month, px, y + 106.0 * dp, 16.0 * dp, MEDIUM, [1.0, 1.0, 1.0, 0.85]);
+        if let Some((pct, charging)) = self.battery {
+            let (bx, by) = (px + 11.0 * dp, y + ws - 28.0 * dp);
+            let col = if charging {
+                [0.40, 0.95, 0.50, 1.0]
+            } else if pct <= 20 {
+                [1.0, 0.38, 0.33, 1.0]
+            } else {
+                WHITE
+            };
+            r.ring(bx, by, 10.0 * dp, 3.6 * dp, 1.0, [1.0, 1.0, 1.0, 0.22]);
+            r.ring(bx, by, 10.0 * dp, 3.6 * dp, pct.clamp(0, 100) as f32 / 100.0, col);
+            t.draw(r, &format!("{pct}\u{202f}%"), bx + 20.0 * dp, by - 9.5 * dp, 15.0 * dp, BOLD, WHITE);
         }
     }
 
     fn compute_lib(&self) -> LibLayout {
         let dp = self.dp;
         let pad = 12.0 * dp;
-        let scrub_w = 30.0 * dp;
+        let scrub_w = 26.0 * dp;
         let cols = 4;
         let cw = (self.w - pad - scrub_w) / cols as f32;
-        let ch = 100.0 * dp;
-        let hh = 36.0 * dp;
+        let ch = 102.0 * dp;
+        let hh = 44.0 * dp;
         let mut l = LibLayout::default();
         let mut y = 4.0 * dp;
         let grid = |l: &mut LibLayout, y: &mut f32, idx: &[usize]| {
@@ -1371,7 +1413,6 @@ impl Ui {
                 l.items.push(LibItem { kind: LibKind::Header("Suggestions".into()), x: pad, y, w: 0.0, h: hh });
                 y += hh;
                 grid(&mut l, &mut y, &sug);
-                y += 6.0 * dp;
             }
             let mut i = 0;
             while i < self.apps.len() {
@@ -1385,7 +1426,6 @@ impl Ui {
                 y += hh;
                 let idx: Vec<usize> = (i..j).collect();
                 grid(&mut l, &mut y, &idx);
-                y += 6.0 * dp;
                 i = j;
             }
         }
@@ -1402,90 +1442,44 @@ impl Ui {
         let sy = h * (1.0 - p);
         let interactive = p > 0.98 && self.menu.is_none();
 
-        // Feuille de verre.
-        let mut g = Glass::new(0.0, sy, w, h + 60.0 * dp, 38.0 * dp, dp);
-        g.bezel = 28.0 * dp;
-        g.refract = 34.0 * dp;
-        g.frost = 0.92;
-        g.tint = [0.04, 0.04, 0.08, 0.30];
+        // Feuille : verre dépoli qui floute l'accueil derrière elle.
+        r.capture();
+        r.shadow(0.0, sy, w, h, 40.0 * dp, 30.0 * dp, [0.0, 0.0, 0.0, 0.3 * p]);
+        let mut g = Glass::new(0.0, sy, w, h + 80.0 * dp, 40.0 * dp, dp);
+        g.bezel = 30.0 * dp;
+        g.refract = 40.0 * dp;
+        g.frost = 1.0;
+        g.tint = [0.02, 0.02, 0.05, 0.30];
         g.alpha = (p * 3.0).min(1.0);
         r.glass(&g);
         if interactive {
             self.hits.push(([0.0, 0.0, w, h], Target::LibBg));
         }
-        r.rect(w * 0.5 - 20.0 * dp, sy + 8.0 * dp, 40.0 * dp, 4.0 * dp, 2.0 * dp, [1.0, 1.0, 1.0, 0.35]);
 
-        // Barre de recherche.
-        let bx = 16.0 * dp;
-        let by = sy + self.top + 10.0 * dp;
-        let bw = w - 32.0 * dp;
-        let bh = 48.0 * dp;
-        let mut sg = Glass::new(bx, by, bw, bh, bh * 0.5, dp);
-        sg.bezel = 14.0 * dp;
-        sg.refract = 14.0 * dp;
-        sg.frost = 0.5;
-        sg.tint = [1.0, 1.0, 1.0, if self.search_on { 0.16 } else { 0.10 }];
-        r.glass(&sg);
-        let (mx, my) = (bx + 18.0 * dp, by + bh * 0.5 - 8.0 * dp);
-        r.stroke(mx, my, 13.0 * dp, 13.0 * dp, 6.5 * dp, 2.0 * dp, [1.0, 1.0, 1.0, 0.85]);
-        for k in 0..3 {
-            let o = (11.0 + k as f32 * 1.8) * dp;
-            r.rect(mx + o, my + o, 3.0 * dp, 3.0 * dp, 1.5 * dp, [1.0, 1.0, 1.0, 0.85]);
-        }
-        let tx = mx + 26.0 * dp;
-        let ty = by + bh * 0.5 - 10.0 * dp;
-        let fs = 16.0 * dp;
-        if self.search.is_empty() {
-            let ph = format!("Rechercher parmi {} apps", self.apps.len());
-            t.draw(r, &ph, tx, ty, fs, MEDIUM, [1.0, 1.0, 1.0, 0.55]);
-        } else {
-            let shown = t.ellipsize(&self.search, fs.round(), MEDIUM, bw - 90.0 * dp);
-            t.draw(r, &shown, tx, ty, fs, MEDIUM, WHITE);
-        }
-        if self.search_on && (self.now() * 2.0).fract() < 0.6 {
-            let cw = if self.search.is_empty() { 0.0 } else { t.measure(&self.search, fs.round(), MEDIUM).min(bw - 90.0 * dp) };
-            r.rect(tx + cw + 1.0 * dp, by + 13.0 * dp, 2.0 * dp, bh - 26.0 * dp, 1.0 * dp, [0.6, 0.85, 1.0, 1.0]);
-        }
-        if interactive {
-            self.hits.push(([bx, by, bw, bh], Target::SearchBar));
-        }
-        if !self.search.is_empty() {
-            let cx = bx + bw - 40.0 * dp;
-            let cyy = by + bh * 0.5 - 13.0 * dp;
-            r.rect(cx, cyy, 26.0 * dp, 26.0 * dp, 13.0 * dp, [1.0, 1.0, 1.0, 0.25]);
-            t.draw_centered(r, "×", cx + 13.0 * dp, cyy + 2.0 * dp, 18.0 * dp, MEDIUM, WHITE);
-            if interactive {
-                self.hits.push(([cx - 8.0 * dp, by, 42.0 * dp, bh], Target::SearchClear));
-            }
-        }
-
-        // Contenu défilant.
+        // Contenu défilant (passe sous la barre de recherche).
         let top = sy + self.content_top();
-        r.set_clip(Some([0.0, top, w, h - top]));
-        let isz = 56.0 * dp;
+        let clip_top = sy + self.top;
+        r.set_clip(Some([0.0, clip_top, w, h - clip_top]));
+        let isz = 60.0 * dp;
         let lfs = (12.0 * dp).round();
         let items = std::mem::take(&mut self.lib.items);
         for it in &items {
             let y = top + it.y - self.scroll;
-            if y > h || y + it.h < top {
+            if y > h || y + it.h < clip_top {
                 continue;
             }
             match &it.kind {
                 LibKind::Header(s) => {
-                    let ww = t.draw(r, s, it.x + 8.0 * dp, y + 10.0 * dp, 15.0 * dp, BOLD, [1.0, 1.0, 1.0, 0.7]);
-                    let lx = it.x + 8.0 * dp + ww + 10.0 * dp;
-                    r.rect(lx, y + 19.0 * dp, w - 40.0 * dp - lx, 1.0 * dp.max(1.0) * 0.6, 0.0, [1.0, 1.0, 1.0, 0.12]);
+                    t.draw(r, s, it.x + 8.0 * dp, y + 12.0 * dp, 22.0 * dp, BOLD, WHITE);
                 }
                 LibKind::App(i) => {
                     let i = *i;
-                    let pressed = self.touch.target == Target::LibApp(i) && self.menu.is_none();
-                    let s = isz * (1.0 - 0.08 * if pressed { self.press_amt } else { 0.0 });
-                    let ix = it.x + it.w * 0.5 - s * 0.5;
-                    let iy = y + 10.0 * dp + (isz - s) * 0.5;
-                    r.shadow(ix, iy + 4.0 * dp, s, s, s * 0.5, 10.0 * dp, [0.0, 0.0, 0.0, 0.25]);
-                    self.draw_app_icon(r, t, i, ix, iy, s);
+                    let sz = isz * (1.0 - 0.1 * self.press_of(Target::LibApp(i)));
+                    let ix = it.x + it.w * 0.5 - sz * 0.5;
+                    let iy = y + 4.0 * dp + (isz - sz) * 0.5;
+                    self.draw_icon(r, t, i, ix, iy, sz, Some(Target::LibApp(i)));
                     let label = t.ellipsize(&self.apps[i].label, lfs, MEDIUM, it.w - 8.0 * dp);
-                    t.draw_centered(r, &label, it.x + it.w * 0.5, y + 10.0 * dp + isz + 7.0 * dp, lfs, MEDIUM, [1.0, 1.0, 1.0, 0.95]);
+                    t.draw_centered(r, &label, it.x + it.w * 0.5, y + 4.0 * dp + isz + 7.0 * dp, lfs, MEDIUM, [1.0, 1.0, 1.0, 0.95]);
                     if interactive && y + it.h > top {
                         let y0 = y.max(top);
                         self.hits.push(([it.x, y0, it.w, y + it.h - y0], Target::LibApp(i)));
@@ -1495,45 +1489,81 @@ impl Ui {
         }
         self.lib.items = items;
         if self.search_on && !self.search.trim().is_empty() && self.lib.items.is_empty() {
-            t.draw_centered(r, "Aucun résultat", w * 0.5, top + 40.0 * dp, 16.0 * dp, MEDIUM, [1.0, 1.0, 1.0, 0.7]);
+            t.draw_centered(r, "Aucun résultat", w * 0.5, top + 40.0 * dp, 17.0 * dp, MEDIUM, [1.0, 1.0, 1.0, 0.7]);
         }
         r.set_clip(None);
 
-        // Index alphabétique latéral.
+        // Barre de recherche en verre clair : les icônes se déforment dessous.
+        r.capture();
+        let bx = 14.0 * dp;
+        let by = sy + self.top + 10.0 * dp;
+        let bw = w - 28.0 * dp;
+        let bh = 50.0 * dp;
+        let mut sg = Glass::new(bx, by, bw, bh, bh * 0.5, dp);
+        sg.bezel = 18.0 * dp;
+        sg.refract = 20.0 * dp;
+        sg.frost = 0.62;
+        sg.tint = [0.02, 0.02, 0.05, if self.search_on { 0.34 } else { 0.26 }];
+        r.glass(&sg);
+        self.magnifier(r, bx + 18.0 * dp, by + bh * 0.5 - 8.0 * dp, 1.0, [1.0, 1.0, 1.0, 0.85]);
+        let tx = bx + 46.0 * dp;
+        let fs = (17.0 * dp).round();
+        let ty = by + bh * 0.5 - fs * 0.62;
+        if self.search.is_empty() {
+            let ph = format!("Rechercher dans {} apps", self.apps.len());
+            t.draw(r, &ph, tx, ty, fs, MEDIUM, [1.0, 1.0, 1.0, 0.6]);
+        } else {
+            let shown = t.ellipsize(&self.search, fs, MEDIUM, bw - 100.0 * dp);
+            t.draw(r, &shown, tx, ty, fs, MEDIUM, WHITE);
+        }
+        if self.search_on && (self.now() * 2.0).fract() < 0.6 {
+            let cw = if self.search.is_empty() { 0.0 } else { t.measure(&self.search, fs, MEDIUM).min(bw - 100.0 * dp) };
+            r.rect(tx + cw + 1.0 * dp, by + 14.0 * dp, 2.0 * dp, bh - 28.0 * dp, 1.0 * dp, self.accent());
+        }
+        if interactive {
+            self.hits.push(([bx, by, bw, bh], Target::SearchBar));
+        }
+        if !self.search.is_empty() {
+            let d = 24.0 * dp;
+            let cx = bx + bw - 14.0 * dp - d;
+            let cyy = by + bh * 0.5 - d * 0.5;
+            r.rect(cx, cyy, d, d, d * 0.5, [1.0, 1.0, 1.0, 0.30]);
+            let (mx, my, k) = (cx + d * 0.5, cyy + d * 0.5, 4.5 * dp);
+            r.line(mx - k, my - k, mx + k, my + k, 2.0 * dp, [0.1, 0.1, 0.12, 0.9]);
+            r.line(mx - k, my + k, mx + k, my - k, 2.0 * dp, [0.1, 0.1, 0.12, 0.9]);
+            if interactive {
+                self.hits.push(([cx - 10.0 * dp, by, d + 24.0 * dp, bh], Target::SearchClear));
+            }
+        }
+
+        // Index alphabétique.
         let searching = self.search_on && !self.search.trim().is_empty();
         if !searching && self.lib.sections.len() > 1 {
             let (s0, step) = self.scrubber_geom();
             let n = self.lib.sections.len() as f32;
-            let sx = w - 28.0 * dp;
-            let mut sg = Glass::new(sx, sy + s0 - 6.0 * dp, 22.0 * dp, step * n + 12.0 * dp, 11.0 * dp, dp);
-            sg.bezel = 8.0 * dp;
-            sg.refract = 6.0 * dp;
-            sg.frost = 0.6;
-            sg.tint = [1.0, 1.0, 1.0, if self.scrub.is_some() { 0.18 } else { 0.06 }];
-            r.glass(&sg);
-            let cur = self.scrub.map(|s| s.0).or_else(|| {
-                self.lib.sections.iter().rev().find(|(_, y)| *y <= self.scroll + 1.0).map(|s| s.0)
-            });
+            let sx = w - 15.0 * dp;
+            let cur = self.scrub.map(|s| s.0);
             for (k, (c, _)) in self.lib.sections.iter().enumerate() {
                 let ly = sy + s0 + k as f32 * step + step * 0.5 - 6.5 * dp;
-                let active = Some(*c) == cur;
-                let col = if active { WHITE } else { [1.0, 1.0, 1.0, 0.6] };
-                t.draw_centered(r, &c.to_string(), sx + 11.0 * dp, ly, 11.0 * dp, if active { BOLD } else { MEDIUM }, col);
+                let col = if Some(*c) == cur { WHITE } else { self.accent() };
+                t.draw_centered(r, &c.to_string(), sx, ly, 11.0 * dp, BOLD, col);
             }
             if interactive {
-                self.hits.push(([w - 40.0 * dp, sy + s0 - 10.0 * dp, 40.0 * dp, step * n + 20.0 * dp], Target::Scrubber));
+                self.hits.push(([w - 36.0 * dp, sy + s0 - 10.0 * dp, 36.0 * dp, step * n + 20.0 * dp], Target::Scrubber));
             }
             if let Some((c, fy)) = self.scrub {
-                let d = 78.0 * dp;
-                let gx = w - 120.0 * dp;
+                r.capture();
+                let d = 84.0 * dp;
+                let gx = w - 124.0 * dp;
                 let gy = (fy - d * 0.5).clamp(top, h - d - self.bottom);
-                r.shadow(gx, gy + 6.0 * dp, d, d, d * 0.5, 16.0 * dp, [0.0, 0.0, 0.0, 0.3]);
+                r.shadow(gx, gy + 8.0 * dp, d, d, d * 0.5, 20.0 * dp, [0.0, 0.0, 0.0, 0.3]);
                 let mut bg = Glass::new(gx, gy, d, d, d * 0.5, dp);
-                bg.bezel = d * 0.35;
-                bg.refract = 18.0 * dp;
-                bg.frost = 0.35;
+                bg.bezel = d * 0.4;
+                bg.refract = 26.0 * dp;
+                bg.frost = 0.1;
+                bg.tint = [1.0, 1.0, 1.0, 0.06];
                 r.glass(&bg);
-                t.draw_centered(r, &c.to_string(), gx + d * 0.5, gy + d * 0.5 - 21.0 * dp, 36.0 * dp, BOLD, WHITE);
+                t.draw_centered(r, &c.to_string(), gx + d * 0.5, gy + d * 0.5 - 22.0 * dp, 38.0 * dp, BOLD, WHITE);
             }
         }
     }
@@ -1541,52 +1571,67 @@ impl Ui {
     fn draw_menu(&mut self, r: &mut Renderer, t: &mut Text) {
         let Some(m) = &self.menu else { return };
         let closing = m.closing;
+        let lift = m.lift;
+        let labels: Vec<(String, bool)> = m.items.iter().map(|(l, _, d)| (l.clone(), *d)).collect();
+        let (ax, ay) = (m.ax, m.ay);
+        let a = ease_out(m.t);
         let dp = self.dp;
         let (w, h) = (self.w, self.h);
-        let a = ease_out(m.t);
-        r.rect(0.0, 0.0, w, h, 0.0, [0.0, 0.0, 0.0, 0.30 * a]);
-        let mw = 264.0 * dp;
-        let ih = 52.0 * dp;
-        let th = 58.0 * dp;
-        let mh = th + ih * m.items.len() as f32 + 8.0 * dp;
-        let mut x = (m.ax - mw * 0.5).clamp(14.0 * dp, w - mw - 14.0 * dp);
-        let mut y = m.ay + 24.0 * dp;
+
+        // Tout l'écran se floute derrière le menu.
+        r.capture();
+        let mut bg = Glass::new(0.0, 0.0, w, h, 0.0, dp);
+        bg.bezel = 1.0;
+        bg.refract = 0.0;
+        bg.frost = 1.0;
+        bg.light = 0.0;
+        bg.tint = [0.0, 0.0, 0.02, 0.25];
+        bg.alpha = a;
+        r.glass(&bg);
+
+        // Icône soulevée.
+        let mut anchor = [ax - 1.0, ay - 1.0, 2.0, 2.0];
+        if let Some((rc, ai)) = lift {
+            let sz = rc[2] * (1.0 + 0.12 * a);
+            let (x, y) = (rc[0] + rc[2] * 0.5 - sz * 0.5, rc[1] + rc[3] * 0.5 - sz * 0.5);
+            self.draw_icon(r, t, ai, x, y, sz, None);
+            anchor = [x, y, sz, sz];
+        }
+
+        // Panneau du menu.
+        r.capture();
+        let mw = 250.0 * dp;
+        let ih = 50.0 * dp;
+        let mh = ih * labels.len() as f32;
+        let x = if lift.is_some() { anchor[0] } else { anchor[0] - mw * 0.5 }.clamp(14.0 * dp, w - mw - 14.0 * dp);
+        let mut y = anchor[1] + anchor[3] + 14.0 * dp;
+        let mut oy = anchor[1] + anchor[3];
         if y + mh > h - self.bottom - 14.0 * dp {
-            y = m.ay - 24.0 * dp - mh;
+            y = anchor[1] - 14.0 * dp - mh;
+            oy = anchor[1];
         }
         y = y.max(self.top + 8.0 * dp);
-        x = x.max(0.0);
-        let sc = lerp(0.86, 1.0, a);
-        r.xf = Xform { s: sc, cx: m.ax.clamp(x, x + mw), cy: m.ay, tx: 0.0, ty: 0.0 };
+        r.xf = Xform { s: lerp(0.6, 1.0, a), cx: (anchor[0] + anchor[2] * 0.5).clamp(x, x + mw), cy: oy, tx: 0.0, ty: 0.0 };
         r.alpha = a;
-        r.shadow(x, y + 10.0 * dp, mw, mh, 26.0 * dp, 28.0 * dp, [0.0, 0.0, 0.0, 0.35]);
+        r.shadow(x, y + 12.0 * dp, mw, mh, 26.0 * dp, 30.0 * dp, [0.0, 0.0, 0.0, 0.35]);
         let mut g = Glass::new(x, y, mw, mh, 26.0 * dp, dp);
         g.bezel = 20.0 * dp;
         g.refract = 24.0 * dp;
-        g.frost = 0.85;
-        g.tint = [0.08, 0.08, 0.12, 0.35];
+        g.frost = 0.55;
+        g.tint = [0.10, 0.10, 0.13, 0.50];
         r.glass(&g);
-        let title_x = if let Some(k) = &m.icon {
-            if let Some(ai) = self.app_index(k) {
-                let s = 32.0 * dp;
-                self.draw_app_icon(r, t, ai, x + 16.0 * dp, y + 13.0 * dp, s);
-            }
-            x + 58.0 * dp
-        } else {
-            x + 20.0 * dp
-        };
-        let title = t.ellipsize(&m.title, (16.0 * dp).round(), BOLD, x + mw - title_x - 16.0 * dp);
-        t.draw(r, &title, title_x, y + 19.0 * dp, 16.0 * dp, BOLD, WHITE);
-        r.rect(x + 14.0 * dp, y + th - 1.0, mw - 28.0 * dp, 1.0, 0.0, [1.0, 1.0, 1.0, 0.15]);
         let mut hits = vec![([0.0, 0.0, w, h], Target::MenuBg)];
-        let menu_target = if self.touch.down { self.touch.target } else { Target::None };
-        for (i, (label, _, danger)) in m.items.iter().enumerate() {
-            let iy = y + th + 4.0 * dp + i as f32 * ih;
-            if menu_target == Target::MenuItem(i) {
-                r.rect(x + 8.0 * dp, iy + 2.0 * dp, mw - 16.0 * dp, ih - 4.0 * dp, 16.0 * dp, [1.0, 1.0, 1.0, 0.14]);
+        let pressed = if self.touch.down { self.touch.target } else { Target::None };
+        for (i, (label, danger)) in labels.iter().enumerate() {
+            let iy = y + i as f32 * ih;
+            if pressed == Target::MenuItem(i) {
+                r.rect(x + 6.0 * dp, iy + 3.0 * dp, mw - 12.0 * dp, ih - 6.0 * dp, 18.0 * dp, [1.0, 1.0, 1.0, 0.16]);
             }
-            let col = if *danger { [1.0, 0.45, 0.42, 1.0] } else { WHITE };
-            t.draw(r, label, x + 20.0 * dp, iy + ih * 0.5 - 10.0 * dp, 16.0 * dp, MEDIUM, col);
+            if i > 0 {
+                r.rect(x + 16.0 * dp, iy, mw - 32.0 * dp, (0.7 * dp).max(1.0), 0.0, [1.0, 1.0, 1.0, 0.13]);
+            }
+            let col = if *danger { [1.0, 0.42, 0.40, 1.0] } else { WHITE };
+            t.draw(r, label, x + 20.0 * dp, iy + ih * 0.5 - 10.5 * dp, 16.0 * dp, MEDIUM, col);
             hits.push(([x, iy, mw, ih], Target::MenuItem(i)));
         }
         r.xf = Xform::ID;
@@ -1596,26 +1641,28 @@ impl Ui {
         }
     }
 
+    /// Notification brève en haut, façon île dynamique.
     fn draw_toast(&mut self, r: &mut Renderer, t: &mut Text) {
-        let Some((msg, until)) = &self.toast else { return };
+        let Some((msg, until)) = self.toast.clone() else { return };
         let dp = self.dp;
         let left = until - self.now();
-        let a = (left / 0.3).clamp(0.0, 1.0) * ((2.2 - left) / 0.2).clamp(0.0, 1.0);
+        let a = (left / 0.3).clamp(0.0, 1.0) * ((2.2 - left) / 0.25).clamp(0.0, 1.0);
         let fs = (14.0 * dp).round();
-        let tw = t.measure(msg, fs, MEDIUM);
-        let cw = tw + 40.0 * dp;
-        let ch = 40.0 * dp;
+        let tw = t.measure(&msg, fs, MEDIUM);
+        let cw = tw + 44.0 * dp;
+        let ch = 42.0 * dp;
         let x = self.w * 0.5 - cw * 0.5;
-        let y = self.h - self.bottom - 16.0 * dp - 70.0 * dp - 34.0 * dp - ch + (1.0 - a) * 16.0 * dp;
+        let y = self.top + 8.0 * dp - (1.0 - ease_out(a)) * 24.0 * dp;
+        r.capture();
         r.alpha = a;
-        r.shadow(x, y + 6.0 * dp, cw, ch, ch * 0.5, 16.0 * dp, [0.0, 0.0, 0.0, 0.3]);
+        r.shadow(x, y + 8.0 * dp, cw, ch, ch * 0.5, 18.0 * dp, [0.0, 0.0, 0.0, 0.3]);
         let mut g = Glass::new(x, y, cw, ch, ch * 0.5, dp);
-        g.bezel = 12.0 * dp;
-        g.refract = 12.0 * dp;
-        g.frost = 0.8;
-        g.tint = [0.05, 0.05, 0.08, 0.35];
+        g.bezel = 14.0 * dp;
+        g.refract = 14.0 * dp;
+        g.frost = 1.0;
+        g.tint = [0.02, 0.02, 0.04, 0.55];
         r.glass(&g);
-        t.draw(r, msg, x + 20.0 * dp, y + ch * 0.5 - 9.0 * dp, fs, MEDIUM, WHITE);
+        t.draw(r, &msg, x + 22.0 * dp, y + ch * 0.5 - fs * 0.62, fs, MEDIUM, WHITE);
         r.alpha = 1.0;
     }
 }

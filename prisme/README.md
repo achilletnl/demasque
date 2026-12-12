@@ -6,9 +6,25 @@ les bords, dispersion chromatique, verre dépoli, reflets spéculaires.
 
 **APK prêt à installer : [`dist/Prisme.apk`](dist/Prisme.apk)** (Android 8.0+, arm64 / armv7 / x86_64)
 
-| Accueil | Bibliothèque | Index A–Z | Appui long | Recherche |
+| Accueil | Bibliothèque | Verre sur le défilement | Menu (appui long) | Recherche |
 |---|---|---|---|---|
-| ![](captures/1-accueil.png) | ![](captures/3-bibliotheque.png) | ![](captures/4-index.png) | ![](captures/5-menu.png) | ![](captures/6-recherche.png) |
+| ![](captures/accueil.png) | ![](captures/bibliotheque.png) | ![](captures/defilement.png) | ![](captures/menu.png) | ![](captures/recherche.png) |
+
+| Océan | Braise | Minuit |
+|---|---|---|
+| ![](captures/ocean.png) | ![](captures/braise.png) | ![](captures/minuit.png) |
+
+## Style « Liquid Glass »
+- Toute l'interface est dessinée dans une image hors écran ; avant chaque couche de verre, ce qui est
+  dessous est capturé (net + deux niveaux de flou). Le verre réfracte donc le **vrai contenu** :
+  les icônes qui défilent se déforment sous la barre de recherche, l'accueil se floute sous la bibliothèque,
+  tout l'écran se floute derrière un menu.
+- Shader de verre : forme SDF arrondie, biseau en arc de cercle (réfraction forte au bord, centre clair),
+  dispersion chromatique, effet Fresnel, liseré spéculaire fin dont la lumière tourne doucement.
+- Accueil façon iOS 26 : widgets en verre (horloge analogique, date + batterie), grille d'icônes
+  « squircle », pilule « Rechercher », dock en verre clair. Les icônes adaptatives Android sont
+  redessinées sans le masque du système pour prendre la forme Prisme.
+- Fonds animés : couches de soie pliées avec ombres portées et liserés (6 thèmes).
 
 ## Installation
 1. Copiez `dist/Prisme.apk` sur le téléphone et ouvrez-le (autorisez les « sources inconnues »).
@@ -19,18 +35,19 @@ les bords, dispersion chromatique, verre dépoli, reflets spéculaires.
 ## Utilisation
 | Geste | Action |
 |---|---|
-| Toucher un orbe | Ouvrir l'app |
-| Glisser vers le haut / « Toutes les apps » | Bibliothèque (feuille de verre) |
+| Toucher une icône | Ouvrir l'app (les 4 premières apps épinglées vont dans le dock) |
+| Glisser vers le haut | Bibliothèque (feuille de verre) |
+| Pilule « Rechercher » | Bibliothèque + clavier |
 | Glisser vers le bas sur l'accueil | Volet des notifications |
 | Glisser à gauche / à droite sur l'accueil | Changer de fond (6 thèmes animés) |
 | Appui long sur une app | Épingler / retirer, déplacer, infos, désinstaller |
 | Appui long sur le fond | Menu Prisme (fond, launcher par défaut, réglages) |
-| Toucher l'heure / la batterie | Alarmes / consommation de la batterie |
+| Widget horloge / widget date | Alarmes / agenda |
 | Index à droite de la bibliothèque | Sauter à une lettre |
 | Barre de recherche | Filtrer au clavier, Entrée lance le 1er résultat |
 
-La bibliothèque affiche en tête des **suggestions** (vos apps les plus lancées). Jusqu'à 14 favoris en nid
-d'abeille sur l'accueil, placés en bas de l'écran pour rester à portée du pouce. Réglages enregistrés dans
+La bibliothèque affiche en tête des **suggestions** (vos apps les plus lancées). Jusqu'à 24 apps épinglées
+(4 dans le dock, le reste en grille). Réglages enregistrés dans
 `prisme.cfg` (données internes de l'app).
 
 ## Code

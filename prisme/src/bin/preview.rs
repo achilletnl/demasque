@@ -292,70 +292,85 @@ mod desktop {
         c.ui.refresh_apps(&c.p);
         c.frames(2.0);
         c.shot("1-accueil");
-
-        // Appui sur un orbe (effet de pression).
         let dp = c.dp();
-        // Glisser vers le haut : ouvre la bibliothèque (geste suivi au doigt).
-        let x = W as f32 * 0.5;
-        c.ui.pointer_down(1, x, H as f32 * 0.7);
-        for k in 1..=8 {
-            c.ui.pointer_move(1, x, H as f32 * 0.7 - k as f32 * 70.0, &c.p);
-            c.frames(0.02);
-        }
-        c.shot("2-ouverture");
-        c.ui.pointer_up(1, x, H as f32 * 0.7 - 560.0, &c.p);
-        c.frames(1.2);
-        // Ouverture via le bouton du dock (au cas où le geste simulé a été trop lent).
-        let dock_y = H as f32 - 50.0 - 16.0 * dp - 35.0 * dp;
-        if c.ui.debug_sheet() < 0.5 {
-            c.ui.pointer_down(9, x, dock_y);
-            c.ui.pointer_up(9, x, dock_y, &c.p);
-            c.frames(1.2);
-        }
+        let (w, h) = (W as f32, H as f32);
+        let top = 63.0;
+
+        // Appui long sur une icône du dock : menu avec flou.
+        let dock_cy = h - 50.0 - 10.0 * dp - 48.0 * dp;
+        let dock_x = (w - 20.0 * dp) / 4.0 * 0.5 + 10.0 * dp;
+        c.ui.pointer_down(1, dock_x, dock_cy);
+        c.frames(0.9);
+        c.shot("2-menu-accueil");
+        c.ui.pointer_up(1, dock_x, dock_cy, &c.p);
+        c.ui.key_back(&c.p);
+        c.frames(0.5);
+
+        // Pilule « Rechercher » -> bibliothèque.
+        let pill_y = h - 50.0 - 10.0 * dp - 96.0 * dp - 16.0 * dp - 19.0 * dp;
+        c.ui.pointer_down(2, w * 0.5, pill_y);
+        c.ui.pointer_up(2, w * 0.5, pill_y, &c.p);
+        c.ui.key_back(&c.p);
+        c.frames(1.3);
         c.shot("3-bibliotheque");
 
-        // Index alphabétique.
-        let sx = W as f32 - 14.0 * dp;
-        c.ui.pointer_down(2, sx, H as f32 * 0.55);
-        c.frames(0.4);
-        c.shot("4-index");
-        c.ui.pointer_up(2, sx, H as f32 * 0.55, &c.p);
-        c.frames(0.6);
+        // Défilement : les icônes passent sous la barre de recherche en verre.
+        c.ui.pointer_down(3, w * 0.4, h * 0.6);
+        for k in 1..=6 {
+            c.ui.pointer_move(3, w * 0.4, h * 0.6 - k as f32 * 40.0, &c.p);
+            c.frames(0.01);
+        }
+        c.shot("4-defilement");
+        c.ui.pointer_up(3, w * 0.4, h * 0.6 - 240.0, &c.p);
+        c.frames(1.0);
 
-        // Appui long sur une app : menu contextuel.
-        let ax = 12.0 * dp + (W as f32 - 42.0 * dp) / 8.0;
-        let ay = 63.0 + 70.0 * dp + 4.0 * dp + 36.0 * dp + 38.0 * dp;
-        c.ui.pointer_down(3, ax, ay);
-        c.frames(0.9);
-        c.shot("5-menu");
-        c.ui.pointer_up(3, ax, ay, &c.p);
+        // Index alphabétique.
+        let sx = w - 15.0 * dp;
+        c.ui.pointer_down(4, sx, h * 0.55);
+        c.frames(0.4);
+        c.shot("5-index");
+        c.ui.pointer_up(4, sx, h * 0.55, &c.p);
+        c.frames(0.5);
+        // Remonte en haut de la liste.
+        c.ui.pointer_down(5, sx, top + 90.0 * dp);
         c.frames(0.2);
+        c.ui.pointer_up(5, sx, top + 90.0 * dp, &c.p);
+        c.frames(0.5);
+
+        // Appui long sur une app de la bibliothèque.
+        let cw = (w - 38.0 * dp) / 4.0;
+        let ax = 12.0 * dp + cw * 1.5;
+        let ay = top + 70.0 * dp + 4.0 * dp + 44.0 * dp + 34.0 * dp;
+        c.ui.pointer_down(6, ax, ay);
+        c.frames(0.9);
+        c.shot("6-menu-app");
+        c.ui.pointer_up(6, ax, ay, &c.p);
         c.ui.key_back(&c.p);
-        c.frames(0.6);
+        c.frames(0.5);
 
         // Recherche.
-        c.ui.pointer_down(4, x, 63.0 + 34.0 * dp);
-        c.ui.pointer_up(4, x, 63.0 + 34.0 * dp, &c.p);
+        c.ui.pointer_down(7, w * 0.5, top + 35.0 * dp);
+        c.ui.pointer_up(7, w * 0.5, top + 35.0 * dp, &c.p);
         for ch in "ma".chars() {
             c.ui.key_char(ch);
         }
         c.frames(0.5);
-        c.shot("6-recherche");
+        c.shot("7-recherche");
+        c.ui.key_back(&c.p);
+        c.ui.key_back(&c.p);
+        c.ui.key_back(&c.p);
+        c.frames(1.2);
 
-        // Retour à l'accueil, changement de fond.
-        c.ui.key_back(&c.p);
-        c.ui.key_back(&c.p);
-        c.frames(1.0);
-        let tx = W as f32 - 18.0 * dp - 9.0 * dp - 26.0 * dp;
-        c.ui.pointer_down(5, tx, dock_y);
-        c.ui.pointer_up(5, tx, dock_y, &c.p);
-        c.frames(2.5);
-        c.shot("7-theme-lagon");
-        for k in 0..3 {
-            c.ui.pointer_down(6 + k, tx, dock_y);
-            c.ui.pointer_up(6 + k, tx, dock_y, &c.p);
-            c.frames(2.6);
+        // Glisser horizontalement : fonds suivants.
+        for (k, name) in ["8-ocean", "9-braise", "10-jade", "11-minuit", "12-rose"].iter().enumerate() {
+            let id = 20 + k as i32;
+            c.ui.pointer_down(id, w * 0.8, h * 0.45);
+            for s in 1..=5 {
+                c.ui.pointer_move(id, w * 0.8 - s as f32 * 90.0, h * 0.45, &c.p);
+            }
+            c.ui.pointer_up(id, w * 0.8 - 450.0, h * 0.45, &c.p);
+            c.frames(2.4);
+            c.shot(name);
         }
-        c.shot("8-theme-minuit");
     }
 }

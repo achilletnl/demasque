@@ -211,8 +211,10 @@ impl Text {
     /// Texte centré avec une ombre douce (lisibilité sur le fond).
     #[allow(clippy::too_many_arguments)]
     pub fn draw_shadowed(&mut self, r: &mut Renderer, s: &str, cx: f32, y: f32, size: f32, font: usize, color: Rgba, dp: f32) {
-        let sh = [0.0, 0.0, 0.0, 0.28 * color[3]];
+        let sh = [0.0, 0.0, 0.0, 0.22 * color[3]];
         self.draw_centered(r, s, cx, y + 1.0 * dp, size, font, sh);
+        self.draw_centered(r, s, cx + 0.8 * dp, y + 0.5 * dp, size, font, sh);
+        self.draw_centered(r, s, cx - 0.8 * dp, y + 0.5 * dp, size, font, sh);
         self.draw_centered(r, s, cx, y, size, font, color);
     }
 }

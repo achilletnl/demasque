@@ -8,47 +8,61 @@ void main() {
 }
 "#;
 
-/// Fond d'écran animé : rubans de couleur déformés, lumière douce et vignette.
+/// Fond d'écran : couches de « soie » pliées qui ondulent lentement, avec
+/// ombres portées et liserés lumineux. Les arêtes nettes donnent au verre
+/// quelque chose de visible à réfracter.
 pub const WALLPAPER_FS: &str = r#"#version 300 es
 precision highp float;
 uniform vec2 u_res;
 uniform float u_time;
-uniform vec3 u_c0;
-uniform vec3 u_c1;
-uniform vec3 u_c2;
-uniform vec3 u_c3;
+uniform vec3 u_c[5];
 out vec4 o;
 
+mat2 rot(float a) { float c = cos(a), s = sin(a); return mat2(c, -s, s, c); }
+
 void main() {
+    vec2 uv = gl_FragCoord.xy / u_res;
     vec2 p = (gl_FragCoord.xy - 0.5 * u_res) / u_res.y;
-    float t = u_time * 0.06;
-    vec2 q = p;
-    q += 0.28 * vec2(sin(q.y * 2.3 + t * 3.1), cos(q.x * 1.9 - t * 2.2));
-    q += 0.14 * vec2(sin(q.y * 4.1 - t * 1.7 + 1.0), cos(q.x * 3.3 + t * 2.4));
-    q += 0.06 * vec2(sin(q.y * 7.0 + t * 2.9), cos(q.x * 6.2 - t * 1.4));
+    float t = u_time * 0.05;
 
-    float a = 0.5 + 0.5 * sin(q.x * 2.6 + t * 1.9);
-    float b = 0.5 + 0.5 * sin(q.y * 3.1 - t * 1.3 + 1.3);
-    vec3 col = mix(mix(u_c0, u_c1, a), mix(u_c2, u_c3, a), b);
+    // Fond profond avec halo coloré.
+    vec3 col = mix(u_c[0], u_c[1] * 0.45, smoothstep(-0.2, 1.1, uv.y));
+    col += u_c[2] * 0.25 * exp(-5.0 * dot(p - vec2(0.25, 0.35), p - vec2(0.25, 0.35)));
 
-    // Rubans lumineux et sombres : du relief que le verre peut réfracter.
-    float rib = sin((q.x * 0.8 + q.y) * 6.5 + t * 4.0);
-    col += 0.16 * smoothstep(0.45, 1.0, rib) * (0.6 + 0.4 * b);
-    col *= 1.0 - 0.18 * smoothstep(0.35, 1.0, -rib);
-    float rib2 = sin((q.x - q.y * 0.6) * 11.0 - t * 3.0);
-    col += 0.06 * smoothstep(0.6, 1.0, rib2);
+    for (int i = 0; i < 6; i++) {
+        float fi = float(i);
+        vec2 q = rot(-0.42 + 0.09 * fi + 0.05 * sin(t + fi)) * p;
+        float b = 0.62 - fi * 0.24
+                + 0.11 * sin(q.x * 1.7 + fi * 1.9 + t * 1.6)
+                + 0.045 * sin(q.x * 4.3 - fi * 2.7 - t * 1.2)
+                + 0.015 * sin(q.x * 9.0 + fi + t * 2.0);
+        float d = q.y - b;  // > 0 : au-dessus du bord
 
-    // Halo lumineux en haut.
-    col += 0.12 * exp(-4.0 * dot(p - vec2(-0.2, 0.55), p - vec2(-0.2, 0.55))) * vec3(1.0, 0.97, 0.95);
+        int k = 1 + int(mod(fi, 4.0));
+        int k2 = 1 + int(mod(fi + 1.0, 4.0));
+        vec3 a = u_c[k];
+        vec3 c2 = u_c[k2];
+        vec3 lc = mix(a, c2, 0.5 + 0.5 * sin(q.x * 1.4 + fi * 0.8 + t));
+
+        float depth = max(-d, 0.0);
+        vec3 shaded = lc * (0.72 + 0.40 * exp(-depth * 5.0));
+        shaded += vec3(1.0) * 0.30 * exp(-depth * 90.0);       // liseré lumineux
+        shaded += lc * 0.15 * exp(-depth * 18.0);
+
+        // Ombre portée de cette couche sur les précédentes.
+        col *= 1.0 - 0.55 * exp(-max(d, 0.0) * 16.0) * step(0.0, d);
+        float m = smoothstep(0.0012, -0.0012, d);
+        col = mix(col, shaded, m);
+    }
 
     // Vignette douce.
-    vec2 v = p * vec2(0.9, 0.62);
-    col *= 1.0 - 0.38 * dot(v, v);
+    vec2 v = p * vec2(0.85, 0.6);
+    col *= 1.0 - 0.32 * dot(v, v);
     o = vec4(col, 1.0);
 }
 "#;
 
-/// Affiche la scène (fond) à l'écran, avec un grain très fin anti-banding.
+/// Copie d'une texture plein écran (fond -> image principale), avec grain anti-banding.
 pub const BLIT_FS: &str = r#"#version 300 es
 precision highp float;
 uniform sampler2D u_tex;
@@ -65,7 +79,7 @@ void main() {
 }
 "#;
 
-/// Réduction 4 échantillons bilinéaires (= moyenne 4x4).
+/// Réduction 4 échantillons bilinéaires.
 pub const DOWN_FS: &str = r#"#version 300 es
 precision highp float;
 uniform sampler2D u_tex;
@@ -111,14 +125,19 @@ void main() {
 }
 "#;
 
-/// Le cœur de l'effet « Liquid Glass » : forme SDF arrondie, réfraction en lentille
-/// sur le biseau, dispersion chromatique, givre (flou), teinte et reflets spéculaires.
+/// « Liquid Glass » : la forme est un rectangle arrondi (SDF) vu comme une dalle
+/// de verre au bord bombé. Sur le biseau, la pente du profil circulaire dévie
+/// la lumière (réfraction forte près du bord, avec dispersion chromatique),
+/// le centre reste clair. Le contenu réfracté est la vraie image capturée
+/// derrière l'élément (nette, légèrement floue ou très floue selon u_frost).
+/// Un liseré spéculaire fin souligne le contour côté lumière et côté opposé.
 pub const GLASS_FS: &str = r#"#version 300 es
 precision highp float;
-uniform sampler2D u_scene;
+uniform sampler2D u_back;
+uniform sampler2D u_soft;
 uniform sampler2D u_blur;
 uniform vec2 u_screen;
-uniform vec2 u_center;   // centre en coordonnées gl_FragCoord
+uniform vec2 u_center;
 uniform vec2 u_half;
 uniform float u_radius;
 uniform float u_bezel;
@@ -127,12 +146,22 @@ uniform float u_frost;
 uniform vec4 u_tint;
 uniform float u_alpha;
 uniform float u_light;
+uniform float u_px;
+uniform vec2 u_ldir;
 out vec4 o;
 
 float sdrr(vec2 p, vec2 b, float r) {
     r = min(r, min(b.x, b.y));
     vec2 q = abs(p) - b + r;
     return length(max(q, 0.0)) + min(max(q.x, q.y), 0.0) - r;
+}
+
+vec3 look(vec2 uv) {
+    float f = u_frost * 2.0;
+    if (f <= 0.001) return texture(u_back, uv).rgb;
+    if (f < 1.0) return mix(texture(u_back, uv).rgb, texture(u_soft, uv).rgb, f);
+    if (f >= 1.999) return texture(u_blur, uv).rgb;
+    return mix(texture(u_soft, uv).rgb, texture(u_blur, uv).rgb, f - 1.0);
 }
 
 void main() {
@@ -145,36 +174,36 @@ void main() {
                   sdrr(p + vec2(0.0, 1.0), u_half, u_radius) - sdrr(p - vec2(0.0, 1.0), u_half, u_radius));
     vec2 n = g / max(length(g), 1e-4);
 
-    // Profil de lentille : biseau circulaire, la pente explose vers le bord.
-    float depth = clamp(-d / u_bezel, 0.0, 1.0);
-    float x = 1.0 - depth;
-    float bend = 1.0 - sqrt(max(1.0 - x * x, 0.0));
-    bend = mix(bend, x * x, 0.35);
+    // Profil de lentille : arc de cercle sur la largeur du biseau.
+    float x = 1.0 - clamp(-d / max(u_bezel, 1.0), 0.0, 1.0);   // 1 au bord, 0 à l'intérieur
+    float slope = x / sqrt(max(1.0 - x * x, 0.03));
+    float disp = u_refract * clamp(slope, 0.0, 3.2) / 3.2;
+    vec2 dir = -n * disp;
 
-    vec2 off = -n * bend * u_refract;
-    vec2 uv = (gl_FragCoord.xy + off) / u_screen;
-    vec2 ca = -n * bend * u_refract * 0.14 / u_screen;
+    vec2 base = gl_FragCoord.xy;
+    vec3 col;
+    col.r = look((base + dir * 1.00) / u_screen).r;
+    col.g = look((base + dir * 1.10) / u_screen).g;
+    col.b = look((base + dir * 1.20) / u_screen).b;
 
-    vec3 sharp = vec3(texture(u_scene, uv + ca).r, texture(u_scene, uv).g, texture(u_scene, uv - ca).b);
-    vec3 soft = vec3(texture(u_blur, uv + ca * 2.0).r, texture(u_blur, uv).g, texture(u_blur, uv - ca * 2.0).b);
-    vec3 col = mix(sharp, soft, u_frost);
-
-    // Verre : légère saturation et luminosité.
-    float l = dot(col, vec3(0.299, 0.587, 0.114));
-    col = mix(vec3(l), col, 1.22);
-    col = col * 1.05 + 0.025;
+    // Corps du verre : un peu plus lumineux et saturé, teinte adaptative.
+    float l = dot(col, vec3(0.2126, 0.7152, 0.0722));
+    col = mix(vec3(l), col, 1.18);
+    col = col * 1.03 + 0.012;
     col = mix(col, u_tint.rgb, u_tint.a);
 
-    // Reflets : lumière venant du haut-gauche, contre-reflet en bas-droite.
-    vec2 L = normalize(vec2(-0.55, 0.83));
-    float s = dot(n, L);
-    float spec = pow(max(s, 0.0), 3.0) + 0.45 * pow(max(-s, 0.0), 3.0);
-    float rimw = 1.2 + u_bezel * 0.10;
-    float rim = 1.0 - smoothstep(0.0, rimw, -d);
-    col += rim * (0.10 + 0.60 * spec) * u_light;
-    col += bend * 0.08 * u_light * (0.45 + 0.55 * max(s, 0.0));
-    // Ombre interne très légère en bas.
-    col *= 1.0 - 0.06 * bend * max(-n.y, 0.0);
+    // Effet Fresnel : le bord s'éclaircit.
+    col += pow(x, 4.0) * 0.12 * u_light;
+
+    // Reflets spéculaires : liseré fin + halo, côté lumière et côté opposé.
+    float s = dot(n, normalize(u_ldir));
+    float spec = pow(max(s, 0.0), 2.2) + 0.55 * pow(max(-s, 0.0), 2.6);
+    float rim = 1.0 - smoothstep(0.0, 1.4 * u_px, -d);
+    float halo = 1.0 - smoothstep(0.0, 7.0 * u_px, -d);
+    col += u_light * (rim * (0.10 + 0.95 * spec) + halo * halo * 0.22 * spec);
+    // Fine ligne sombre juste à l'intérieur du liseré : donne de l'épaisseur.
+    float inner = smoothstep(1.2 * u_px, 2.6 * u_px, -d) * (1.0 - smoothstep(2.6 * u_px, 7.0 * u_px, -d));
+    col *= 1.0 - 0.07 * u_light * inner;
 
     o = vec4(col * mask, mask);
 }
@@ -204,8 +233,9 @@ void main() {
 }
 "#;
 
-/// Modes : 0 = rectangle arrondi plein (avec flou d'ombre), 1 = texte,
-/// 2 = image RGBA prémultipliée masquée, 3 = contour arrondi, 4 = cercle annulaire dégradé.
+/// Modes : 0 = rectangle arrondi plein (flou d'ombre possible), 1 = texte,
+/// 2 = image RGBA prémultipliée masquée, 3 = contour arrondi,
+/// 4 = anneau de progression (params : rayon, progression, épaisseur).
 pub const UI_FS: &str = r#"#version 300 es
 precision highp float;
 in vec2 v_uv;
@@ -238,11 +268,26 @@ void main() {
         float d = sdrr(v_local, v_half, v_params.y);
         float m = clamp(0.5 - d, 0.0, 1.0) * c.a;
         o = vec4(t.rgb * c.rgb, t.a) * m;
-    } else {
+    } else if (mode == 3) {
         float d = sdrr(v_local, v_half, v_params.y);
         float w = v_params.w;
         float dd = abs(d + w * 0.5) - w * 0.5;
         c.a *= clamp(0.5 - dd / soft, 0.0, 1.0);
+        o = vec4(c.rgb * c.a, c.a);
+    } else {
+        float R = v_params.y;
+        float w = v_params.w;
+        float dd = abs(length(v_local) - R) - w * 0.5;
+        float a = atan(v_local.x, -v_local.y);
+        if (a < 0.0) a += 6.2831853;
+        float prog = v_params.z * 6.2831853;
+        // Bouts arrondis : distance aux extrémités de l'arc.
+        vec2 e0 = vec2(0.0, -R);
+        vec2 e1 = R * vec2(sin(prog), -cos(prog));
+        float cap = min(length(v_local - e0), length(v_local - e1)) - w * 0.5;
+        float arc = a <= prog ? dd : cap;
+        arc = min(arc, cap);
+        c.a *= clamp(0.5 - arc, 0.0, 1.0);
         o = vec4(c.rgb * c.a, c.a);
     }
 }

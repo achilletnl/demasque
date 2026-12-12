@@ -118,9 +118,19 @@ pub struct Renderer {
     cur_tex: Option<glow::Texture>,
     pub w: i32,
     pub h: i32,
-    scene: Option<Target>,
+    /// Fond d'écran (demi-résolution).
+    wall: Option<Target>,
+    /// Image principale : toute l'interface y est dessinée, puis copiée à l'écran.
+    main: Option<Target>,
+    /// Arrière-plan capturé (net, léger flou, flou fort) que le verre réfracte.
+    back: Option<Target>,
+    soft: Option<Target>,
     blur_a: Option<Target>,
     blur_b: Option<Target>,
+    /// Taille d'un dp en px (épaisseur des liserés).
+    pub dp: f32,
+    /// Direction de la lumière (repère GL), animée par l'interface.
+    pub light_dir: [f32; 2],
     icon_pages: Vec<IconPage>,
     pub alpha: f32,
     pub xf: Xform,
@@ -253,9 +263,14 @@ impl Renderer {
                 cur_tex: None,
                 w: 1,
                 h: 1,
-                scene: None,
+                wall: None,
+                main: None,
+                back: None,
+                soft: None,
                 blur_a: None,
                 blur_b: None,
+                dp: 2.0,
+                light_dir: [-0.5, 0.86],
                 icon_pages: vec![],
                 alpha: 1.0,
                 xf: Xform::ID,
@@ -266,20 +281,32 @@ impl Renderer {
 
     /// Ajuste les cibles hors écran à la taille de la surface.
     pub fn resize(&mut self, w: i32, h: i32) {
-        if w == self.w && h == self.h && self.scene.is_some() {
+        if w == self.w && h == self.h && self.main.is_some() {
             return;
         }
         self.w = w.max(1);
         self.h = h.max(1);
         unsafe {
-            for t in [self.scene.take(), self.blur_a.take(), self.blur_b.take()].into_iter().flatten() {
+            for t in [
+                self.wall.take(),
+                self.main.take(),
+                self.back.take(),
+                self.soft.take(),
+                self.blur_a.take(),
+                self.blur_b.take(),
+            ]
+            .into_iter()
+            .flatten()
+            {
                 free_target(&self.gl, t);
             }
-            let (sw, sh) = ((self.w / 2).max(1), (self.h / 2).max(1));
-            let (bw, bh) = ((self.w / 8).max(1), (self.h / 8).max(1));
-            self.scene = Some(make_target(&self.gl, sw, sh));
-            self.blur_a = Some(make_target(&self.gl, bw, bh));
-            self.blur_b = Some(make_target(&self.gl, bw, bh));
+            let (w, h) = (self.w, self.h);
+            self.wall = Some(make_target(&self.gl, (w / 2).max(1), (h / 2).max(1)));
+            self.main = Some(make_target(&self.gl, w, h));
+            self.back = Some(make_target(&self.gl, w, h));
+            self.soft = Some(make_target(&self.gl, (w / 4).max(1), (h / 4).max(1)));
+            self.blur_a = Some(make_target(&self.gl, (w / 8).max(1), (h / 8).max(1)));
+            self.blur_b = Some(make_target(&self.gl, (w / 8).max(1), (h / 8).max(1)));
         }
     }
 
@@ -304,39 +331,88 @@ impl Renderer {
         self.gl.uniform_1_i32(l.as_ref(), unit);
     }
 
-    /// Dessine le fond procédural dans la scène puis calcule sa version floutée.
-    pub fn render_wallpaper(&mut self, time: f32, colors: &[[f32; 3]; 4]) {
-        let (Some(scene), Some(ba), Some(bb)) = (&self.scene, &self.blur_a, &self.blur_b) else {
-            return;
-        };
+    /// Dessine le fond procédural (uniquement quand il change).
+    pub fn render_wallpaper(&mut self, time: f32, colors: &[[f32; 3]; 5]) {
+        let Some(wall) = &self.wall else { return };
         let gl = &self.gl;
         unsafe {
             gl.disable(glow::BLEND);
             gl.disable(glow::SCISSOR_TEST);
             gl.bind_vertex_array(Some(self.empty_vao));
-
-            gl.bind_framebuffer(glow::FRAMEBUFFER, Some(scene.fbo));
-            gl.viewport(0, 0, scene.w, scene.h);
+            gl.bind_framebuffer(glow::FRAMEBUFFER, Some(wall.fbo));
+            gl.viewport(0, 0, wall.w, wall.h);
             gl.use_program(Some(self.wall_prog));
-            self.uni2(self.wall_prog, "u_res", scene.w as f32, scene.h as f32);
+            self.uni2(self.wall_prog, "u_res", wall.w as f32, wall.h as f32);
             self.uni1(self.wall_prog, "u_time", time);
-            for (i, n) in ["u_c0", "u_c1", "u_c2", "u_c3"].iter().enumerate() {
-                self.uni3(self.wall_prog, n, colors[i]);
+            for (i, c) in colors.iter().enumerate() {
+                self.uni3(self.wall_prog, &format!("u_c[{i}]"), *c);
             }
             gl.draw_arrays(glow::TRIANGLES, 0, 3);
+        }
+    }
 
-            // Réduction scène -> blur_a.
+    /// Commence l'image : fond dans l'image principale, puis première capture.
+    pub fn begin_frame(&mut self, dim: f32) {
+        self.alpha = 1.0;
+        self.xf = Xform::ID;
+        self.clip = None;
+        let (Some(main), Some(wall)) = (&self.main, &self.wall) else { return };
+        let gl = &self.gl;
+        unsafe {
+            gl.disable(glow::SCISSOR_TEST);
+            gl.disable(glow::BLEND);
+            gl.bind_framebuffer(glow::FRAMEBUFFER, Some(main.fbo));
+            gl.viewport(0, 0, self.w, self.h);
+            gl.bind_vertex_array(Some(self.empty_vao));
+            gl.use_program(Some(self.blit_prog));
+            gl.active_texture(glow::TEXTURE0);
+            gl.bind_texture(glow::TEXTURE_2D, Some(wall.tex));
+            self.unit(self.blit_prog, "u_tex", 0);
+            self.uni2(self.blit_prog, "u_screen", self.w as f32, self.h as f32);
+            self.uni1(self.blit_prog, "u_dim", dim);
+            gl.draw_arrays(glow::TRIANGLES, 0, 3);
+            gl.enable(glow::BLEND);
+            gl.blend_func(glow::ONE, glow::ONE_MINUS_SRC_ALPHA);
+        }
+        self.capture();
+    }
+
+    /// Fige ce qui est déjà dessiné comme arrière-plan des prochains panneaux de verre
+    /// (copie nette + deux niveaux de flou).
+    pub fn capture(&mut self) {
+        self.flush();
+        let (Some(main), Some(back), Some(soft), Some(ba), Some(bb)) =
+            (&self.main, &self.back, &self.soft, &self.blur_a, &self.blur_b)
+        else {
+            return;
+        };
+        let gl = &self.gl;
+        unsafe {
+            gl.disable(glow::SCISSOR_TEST);
+            gl.disable(glow::BLEND);
+            gl.bind_framebuffer(glow::READ_FRAMEBUFFER, Some(main.fbo));
+            gl.bind_framebuffer(glow::DRAW_FRAMEBUFFER, Some(back.fbo));
+            gl.blit_framebuffer(0, 0, main.w, main.h, 0, 0, back.w, back.h, glow::COLOR_BUFFER_BIT, glow::NEAREST);
+
+            gl.bind_vertex_array(Some(self.empty_vao));
+            gl.active_texture(glow::TEXTURE0);
+            gl.use_program(Some(self.down_prog));
+            self.unit(self.down_prog, "u_tex", 0);
+            // net -> 1/4
+            gl.bind_framebuffer(glow::FRAMEBUFFER, Some(soft.fbo));
+            gl.viewport(0, 0, soft.w, soft.h);
+            gl.bind_texture(glow::TEXTURE_2D, Some(back.tex));
+            self.uni2(self.down_prog, "u_dst", soft.w as f32, soft.h as f32);
+            self.uni2(self.down_prog, "u_texel", 1.0 / back.w as f32, 1.0 / back.h as f32);
+            gl.draw_arrays(glow::TRIANGLES, 0, 3);
+            // 1/4 -> 1/8
             gl.bind_framebuffer(glow::FRAMEBUFFER, Some(ba.fbo));
             gl.viewport(0, 0, ba.w, ba.h);
-            gl.use_program(Some(self.down_prog));
-            gl.active_texture(glow::TEXTURE0);
-            gl.bind_texture(glow::TEXTURE_2D, Some(scene.tex));
-            self.unit(self.down_prog, "u_tex", 0);
+            gl.bind_texture(glow::TEXTURE_2D, Some(soft.tex));
             self.uni2(self.down_prog, "u_dst", ba.w as f32, ba.h as f32);
-            self.uni2(self.down_prog, "u_texel", 1.0 / scene.w as f32, 1.0 / scene.h as f32);
+            self.uni2(self.down_prog, "u_texel", 0.5 / soft.w as f32, 0.5 / soft.h as f32);
             gl.draw_arrays(glow::TRIANGLES, 0, 3);
-
-            // Deux itérations de flou séparable.
+            // Flou gaussien, deux passes.
             gl.use_program(Some(self.blur_prog));
             self.unit(self.blur_prog, "u_tex", 0);
             self.uni2(self.blur_prog, "u_dst", ba.w as f32, ba.h as f32);
@@ -351,40 +427,30 @@ impl Renderer {
                 self.uni2(self.blur_prog, "u_dir", 0.0, spread / ba.h as f32);
                 gl.draw_arrays(glow::TRIANGLES, 0, 3);
             }
-            gl.bind_framebuffer(glow::FRAMEBUFFER, None);
-        }
-    }
 
-    /// Commence l'image : affiche le fond à l'écran.
-    pub fn begin_frame(&mut self, dim: f32) {
-        let gl = &self.gl;
-        unsafe {
-            gl.bind_framebuffer(glow::FRAMEBUFFER, None);
+            gl.bind_framebuffer(glow::FRAMEBUFFER, Some(main.fbo));
             gl.viewport(0, 0, self.w, self.h);
-            gl.disable(glow::SCISSOR_TEST);
-            gl.disable(glow::BLEND);
-            gl.clear_color(0.0, 0.0, 0.0, 1.0);
-            gl.clear(glow::COLOR_BUFFER_BIT);
-            if let Some(scene) = &self.scene {
-                gl.bind_vertex_array(Some(self.empty_vao));
-                gl.use_program(Some(self.blit_prog));
-                gl.active_texture(glow::TEXTURE0);
-                gl.bind_texture(glow::TEXTURE_2D, Some(scene.tex));
-                self.unit(self.blit_prog, "u_tex", 0);
-                self.uni2(self.blit_prog, "u_screen", self.w as f32, self.h as f32);
-                self.uni1(self.blit_prog, "u_dim", dim);
-                gl.draw_arrays(glow::TRIANGLES, 0, 3);
-            }
             gl.enable(glow::BLEND);
             gl.blend_func(glow::ONE, glow::ONE_MINUS_SRC_ALPHA);
+            if let Some(c) = self.clip {
+                gl.enable(glow::SCISSOR_TEST);
+                gl.scissor(c[0], c[1], c[2], c[3]);
+            }
         }
-        self.alpha = 1.0;
-        self.xf = Xform::ID;
-        self.clip = None;
     }
 
+    /// Termine l'image : copie l'image principale à l'écran.
     pub fn end_frame(&mut self) {
         self.flush();
+        let Some(main) = &self.main else { return };
+        let gl = &self.gl;
+        unsafe {
+            gl.disable(glow::SCISSOR_TEST);
+            gl.bind_framebuffer(glow::READ_FRAMEBUFFER, Some(main.fbo));
+            gl.bind_framebuffer(glow::DRAW_FRAMEBUFFER, None);
+            gl.blit_framebuffer(0, 0, main.w, main.h, 0, 0, self.w, self.h, glow::COLOR_BUFFER_BIT, glow::NEAREST);
+            gl.bind_framebuffer(glow::FRAMEBUFFER, None);
+        }
     }
 
     /// Envoie le lot de primitives en attente.
@@ -465,7 +531,9 @@ impl Renderer {
         let pad = pad * s;
         let mut params = params;
         params[1] *= s;
-        params[2] *= s;
+        if params[0] != 4.0 {
+            params[2] *= s;
+        }
         params[3] *= s;
         let color = [color[0], color[1], color[2], color[3] * self.alpha];
         let base = self.verts.len() as u32;
@@ -508,6 +576,41 @@ impl Renderer {
         self.quad(None, x, y, w, h, 1.5, [0.0; 4], color, [3.0, radius, 1.0, width]);
     }
 
+    /// Segment à bouts arrondis (aiguilles, traits).
+    pub fn line(&mut self, x0: f32, y0: f32, x1: f32, y1: f32, width: f32, color: Rgba) {
+        let (dx, dy) = (x1 - x0, y1 - y0);
+        let len = (dx * dx + dy * dy).sqrt().max(1e-3);
+        let (ux, uy) = (dx / len, dy / len);
+        let s = self.xf.s;
+        let (cx, cy) = self.xf.p((x0 + x1) * 0.5, (y0 + y1) * 0.5);
+        let hw = (len * 0.5 + width * 0.5) * s;
+        let hh = width * 0.5 * s;
+        let pad = 1.5;
+        let (ex, ey) = (hw + pad, hh + pad);
+        let color = [color[0], color[1], color[2], color[3] * self.alpha];
+        if self.verts.len() > 60000 {
+            self.flush();
+        }
+        let base = self.verts.len() as u32;
+        for (lx, ly) in [(-ex, -ey), (ex, -ey), (ex, ey), (-ex, ey)] {
+            self.verts.push(Vertex {
+                pos: [cx + lx * ux - ly * uy, cy + lx * uy + ly * ux],
+                uv: [0.0; 2],
+                local: [lx, ly],
+                half: [hw, hh],
+                color,
+                params: [0.0, hh, 1.0, 0.0],
+            });
+        }
+        self.idx.extend_from_slice(&[base, base + 1, base + 2, base, base + 2, base + 3]);
+    }
+
+    /// Anneau de progression (0..1) centré en (cx, cy).
+    pub fn ring(&mut self, cx: f32, cy: f32, radius: f32, width: f32, progress: f32, color: Rgba) {
+        let e = radius + width;
+        self.quad(None, cx - e, cy - e, 2.0 * e, 2.0 * e, 1.0, [0.0; 4], color, [4.0, radius, progress.clamp(0.0, 1.0), width]);
+    }
+
     pub fn glyph(&mut self, tex: glow::Texture, x: f32, y: f32, w: f32, h: f32, uv: [f32; 4], color: Rgba) {
         self.quad(Some(tex), x, y, w, h, 0.0, uv, color, [1.0, 0.0, 1.0, 0.0]);
     }
@@ -523,7 +626,7 @@ impl Renderer {
             return;
         }
         self.flush();
-        let (Some(scene), Some(blur)) = (&self.scene, &self.blur_a) else { return };
+        let (Some(back), Some(soft), Some(blur)) = (&self.back, &self.soft, &self.blur_a) else { return };
         let s = self.xf.s;
         let (cx, cy) = self.xf.p(g.x + g.w * 0.5, g.y + g.h * 0.5);
         let (hw, hh) = (g.w * 0.5 * s, g.h * 0.5 * s);
@@ -539,12 +642,17 @@ impl Renderer {
             let p = self.glass_prog;
             gl.use_program(Some(p));
             gl.active_texture(glow::TEXTURE0);
-            gl.bind_texture(glow::TEXTURE_2D, Some(scene.tex));
+            gl.bind_texture(glow::TEXTURE_2D, Some(back.tex));
             gl.active_texture(glow::TEXTURE1);
+            gl.bind_texture(glow::TEXTURE_2D, Some(soft.tex));
+            gl.active_texture(glow::TEXTURE2);
             gl.bind_texture(glow::TEXTURE_2D, Some(blur.tex));
             gl.active_texture(glow::TEXTURE0);
-            self.unit(p, "u_scene", 0);
-            self.unit(p, "u_blur", 1);
+            self.unit(p, "u_back", 0);
+            self.unit(p, "u_soft", 1);
+            self.unit(p, "u_blur", 2);
+            self.uni1(p, "u_px", self.dp.max(1.0));
+            self.uni2(p, "u_ldir", self.light_dir[0], self.light_dir[1]);
             self.uni2(p, "u_screen", self.w as f32, self.h as f32);
             self.uni2(p, "u_center", cx, self.h as f32 - cy);
             self.uni2(p, "u_half", hw, hh);
