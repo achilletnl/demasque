@@ -147,6 +147,10 @@ pub struct Renderer {
     pub parallax: [f32; 2],
     /// Multiplie la houle de tous les verres (liquide agité).
     pub wave_gain: f32,
+    /// Arrière-plan externe (ex. capture d'une page web) et sa place à l'écran
+    /// (x, y, l, h en px, origine en haut à gauche). Utilisé en mode calque.
+    pub backdrop: Option<(glow::Texture, [f32; 4])>,
+    copy_prog: glow::Program,
     icon_pages: Vec<IconPage>,
     pub alpha: f32,
     pub xf: Xform,
@@ -216,6 +220,7 @@ impl Renderer {
             let blit_prog = compile(&gl, FULLSCREEN_VS, &BLIT_FS.replace("//RIPPLE", RIPPLE_GLSL));
             let down_prog = compile(&gl, FULLSCREEN_VS, DOWN_FS);
             let blur_prog = compile(&gl, FULLSCREEN_VS, BLUR_FS);
+            let copy_prog = compile(&gl, FULLSCREEN_VS, COPY_FS);
 
             let vao = gl.create_vertex_array().unwrap();
             let vbo = gl.create_buffer().unwrap();
@@ -292,6 +297,8 @@ impl Renderer {
                 ripples: [[0.0; 4]; 6],
                 parallax: [0.0; 2],
                 wave_gain: 1.0,
+                backdrop: None,
+                copy_prog,
                 icon_pages: vec![],
                 alpha: 1.0,
                 xf: Xform::ID,
@@ -409,6 +416,40 @@ impl Renderer {
         self.capture();
     }
 
+    /// Commence une image « calque » : fond transparent, posé par-dessus un autre
+    /// contenu (page web). Le verre réfracte alors `backdrop`.
+    pub fn begin_overlay(&mut self) {
+        self.alpha = 1.0;
+        self.xf = Xform::ID;
+        self.clip = None;
+        let Some(main) = &self.main else { return };
+        let gl = &self.gl;
+        unsafe {
+            gl.disable(glow::SCISSOR_TEST);
+            gl.bind_framebuffer(glow::FRAMEBUFFER, Some(main.fbo));
+            gl.viewport(0, 0, self.w, self.h);
+            gl.clear_color(0.0, 0.0, 0.0, 0.0);
+            gl.clear(glow::COLOR_BUFFER_BIT);
+            gl.enable(glow::BLEND);
+            gl.blend_func(glow::ONE, glow::ONE_MINUS_SRC_ALPHA);
+        }
+        self.capture();
+    }
+
+    /// Dessine `tex` dans le rectangle `r` (px, haut-gauche) de la cible liée.
+    unsafe fn copy_tex(&self, tex: glow::Texture, r: [f32; 4], flip: bool) {
+        let gl = &self.gl;
+        let p = self.copy_prog;
+        gl.use_program(Some(p));
+        gl.bind_vertex_array(Some(self.empty_vao));
+        gl.active_texture(glow::TEXTURE0);
+        gl.bind_texture(glow::TEXTURE_2D, Some(tex));
+        self.unit(p, "u_tex", 0);
+        self.uni4(p, "u_rect", [r[0], self.h as f32 - r[1] - r[3], r[2].max(1.0), r[3].max(1.0)]);
+        self.uni1(p, "u_flip", if flip { 1.0 } else { 0.0 });
+        gl.draw_arrays(glow::TRIANGLES, 0, 3);
+    }
+
     /// Fige ce qui est déjà dessiné comme arrière-plan des prochains panneaux de verre
     /// (copie nette + deux niveaux de flou).
     pub fn capture(&mut self) {
@@ -422,9 +463,22 @@ impl Renderer {
         unsafe {
             gl.disable(glow::SCISSOR_TEST);
             gl.disable(glow::BLEND);
-            gl.bind_framebuffer(glow::READ_FRAMEBUFFER, Some(main.fbo));
-            gl.bind_framebuffer(glow::DRAW_FRAMEBUFFER, Some(back.fbo));
-            gl.blit_framebuffer(0, 0, main.w, main.h, 0, 0, back.w, back.h, glow::COLOR_BUFFER_BIT, glow::NEAREST);
+            if let Some((tex, rect)) = self.backdrop {
+                // Calque : arrière-plan externe, puis ce qui est déjà dessiné par-dessus.
+                gl.bind_framebuffer(glow::FRAMEBUFFER, Some(back.fbo));
+                gl.viewport(0, 0, back.w, back.h);
+                gl.clear_color(0.0, 0.0, 0.0, 1.0);
+                gl.clear(glow::COLOR_BUFFER_BIT);
+                self.copy_tex(tex, rect, true);
+                gl.enable(glow::BLEND);
+                gl.blend_func(glow::ONE, glow::ONE_MINUS_SRC_ALPHA);
+                self.copy_tex(main.tex, [0.0, 0.0, self.w as f32, self.h as f32], false);
+                gl.disable(glow::BLEND);
+            } else {
+                gl.bind_framebuffer(glow::READ_FRAMEBUFFER, Some(main.fbo));
+                gl.bind_framebuffer(glow::DRAW_FRAMEBUFFER, Some(back.fbo));
+                gl.blit_framebuffer(0, 0, main.w, main.h, 0, 0, back.w, back.h, glow::COLOR_BUFFER_BIT, glow::NEAREST);
+            }
 
             gl.bind_vertex_array(Some(self.empty_vao));
             gl.active_texture(glow::TEXTURE0);
@@ -650,6 +704,50 @@ impl Renderer {
     pub fn icon(&mut self, slot: IconSlot, x: f32, y: f32, size: f32, radius: f32, alpha: f32) {
         let tex = self.icon_pages[slot.page].tex;
         self.quad(Some(tex), x, y, size, size, 0.0, slot.uv, [1.0, 1.0, 1.0, alpha], [2.0, radius, 1.0, 0.0]);
+    }
+
+    /// Image quelconque (texture RGBA prémultipliée) aux coins arrondis.
+    #[allow(clippy::too_many_arguments)]
+    pub fn image(&mut self, tex: glow::Texture, x: f32, y: f32, w: f32, h: f32, radius: f32, uv: [f32; 4], alpha: f32) {
+        self.quad(Some(tex), x, y, w, h, 0.0, uv, [1.0, 1.0, 1.0, alpha], [2.0, radius, 1.0, 0.0]);
+    }
+
+    /// Crée (ou remplace le contenu de) une texture RGBA8 lissée.
+    pub fn upload_texture(&mut self, old: Option<glow::Texture>, w: i32, h: i32, rgba: &[u8]) -> glow::Texture {
+        self.flush();
+        unsafe {
+            let gl = &self.gl;
+            let tex = old.unwrap_or_else(|| gl.create_texture().unwrap());
+            gl.bind_texture(glow::TEXTURE_2D, Some(tex));
+            gl.pixel_store_i32(glow::UNPACK_ALIGNMENT, 1);
+            gl.tex_image_2d(
+                glow::TEXTURE_2D,
+                0,
+                glow::RGBA8 as i32,
+                w,
+                h,
+                0,
+                glow::RGBA,
+                glow::UNSIGNED_BYTE,
+                glow::PixelUnpackData::Slice(Some(rgba)),
+            );
+            gl.tex_parameter_i32(glow::TEXTURE_2D, glow::TEXTURE_MIN_FILTER, glow::LINEAR as i32);
+            gl.tex_parameter_i32(glow::TEXTURE_2D, glow::TEXTURE_MAG_FILTER, glow::LINEAR as i32);
+            gl.tex_parameter_i32(glow::TEXTURE_2D, glow::TEXTURE_WRAP_S, glow::CLAMP_TO_EDGE as i32);
+            gl.tex_parameter_i32(glow::TEXTURE_2D, glow::TEXTURE_WRAP_T, glow::CLAMP_TO_EDGE as i32);
+            if self.cur_tex == Some(tex) {
+                self.cur_tex = None;
+            }
+            tex
+        }
+    }
+
+    pub fn delete_texture(&mut self, tex: glow::Texture) {
+        self.flush();
+        if self.cur_tex == Some(tex) {
+            self.cur_tex = None;
+        }
+        unsafe { self.gl.delete_texture(tex) };
     }
 
     /// Dessine un panneau de verre liquide (vide le lot avant, l'ordre est préservé).

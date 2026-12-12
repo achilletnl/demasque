@@ -1,10 +1,12 @@
 //! Prisme — launcher Android écrit en Rust, interface « verre liquide ».
 
+pub mod clavier;
 pub mod platform;
 pub mod render;
 pub mod shaders;
 pub mod text;
 pub mod ui;
+pub mod util;
 
 #[cfg(target_os = "android")]
 mod android;
@@ -29,6 +31,11 @@ fn android_main(app: android_activity::AndroidApp) {
     log::info!("Prisme démarre");
 
     let jni = android::Jni::new(&app);
+    // Une seule bibliothèque pour plusieurs applis : l'activité dépend du paquet.
+    if jni.own_package().ends_with(".clavier") {
+        drop(jni);
+        return clavier::reglages::main(app);
+    }
     let mut ui = ui::Ui::new(app.internal_data_path());
     let mut text = text::Text::new();
     let mut gfx: Option<gfx::Gfx> = None;
@@ -56,7 +63,7 @@ fn android_main(app: android_activity::AndroidApp) {
                             let ptr = win.ptr().as_ptr() as *mut std::ffi::c_void;
                             match gfx.as_mut() {
                                 Some(g) => g.attach(ptr),
-                                None => gfx = gfx::Gfx::new(ptr),
+                                None => gfx = gfx::Gfx::new(ptr, 1),
                             }
                             // Garde la fenêtre vivante tant que la surface EGL l'utilise.
                             window = Some(win);

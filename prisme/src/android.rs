@@ -1,7 +1,7 @@
 //! Pont JNI vers le framework Android : apps installées, icônes, lancement,
 //! réglages système, batterie, vibration, panneau de notifications.
 
-use crate::platform::{AppInfo, Platform};
+use crate::platform::{Insets, AppInfo, Platform};
 use android_activity::AndroidApp;
 use jni::objects::{GlobalRef, JObject, JString, JValue};
 use jni::{JNIEnv, JavaVM};
@@ -13,7 +13,8 @@ pub struct Jni {
     activity: GlobalRef,
     app: AndroidApp,
     own_package: String,
-    tilt: crate::sensors::Tilt,
+    /// Accéléromètre, démarré au premier besoin (seul le launcher s'en sert).
+    tilt: std::sync::OnceLock<crate::sensors::Tilt>,
 }
 
 const FLAG_NEW_TASK: i32 = 0x1000_0000;
@@ -41,7 +42,7 @@ impl Jni {
                 .unwrap_or_default();
             (g, pkg)
         };
-        Jni { vm, activity, app: app.clone(), own_package, tilt: crate::sensors::Tilt::start() }
+        Jni { vm, activity, app: app.clone(), own_package, tilt: std::sync::OnceLock::new() }
     }
 
     /// Exécute `f` dans un cadre local JNI ; en cas d'exception Java, on la nettoie.
@@ -60,6 +61,33 @@ impl Jni {
                 None
             }
         }
+    }
+
+    /// Lit un réglage `Settings.Secure` (ex. « default_input_method »).
+    pub fn secure_setting(&self, name: &str) -> String {
+        self.run("secure", |env, act| {
+            let cr = env.call_method(act, "getContentResolver", "()Landroid/content/ContentResolver;", &[])?.l()?;
+            let n = env.new_string(name)?;
+            let v = env
+                .call_static_method(
+                    "android/provider/Settings$Secure",
+                    "getString",
+                    "(Landroid/content/ContentResolver;Ljava/lang/String;)Ljava/lang/String;",
+                    &[(&cr).into(), (&n).into()],
+                )?
+                .l()?;
+            Ok(jstr(env, v))
+        })
+        .unwrap_or_default()
+    }
+
+    /// Ouvre la liste des claviers du système.
+    pub fn ime_picker(&self) {
+        self.run("picker", |env, act| {
+            let imm = Self::service(env, act, "input_method")?;
+            env.call_method(&imm, "showInputMethodPicker", "()V", &[])?;
+            Ok(())
+        });
     }
 
     fn pm<'a>(env: &mut JNIEnv<'a>, act: &JObject) -> R<JObject<'a>> {
@@ -93,11 +121,15 @@ impl Platform for Jni {
     }
 
     fn tilt(&self) -> (f32, f32) {
-        self.tilt.get()
+        self.tilt.get().map_or((0.0, 0.6), |t| t.get())
     }
 
     fn set_sensors(&self, on: bool) {
-        self.tilt.set_active(on);
+        if on {
+            self.tilt.get_or_init(crate::sensors::Tilt::start).set_active(true);
+        } else if let Some(t) = self.tilt.get() {
+            t.set_active(false);
+        }
     }
 
     fn show_keyboard(&self, show: bool) {
@@ -327,6 +359,43 @@ impl Platform for Jni {
     }
 
     /// Dimension système en px (ex. « status_bar_height »).
+    fn insets(&self) -> Option<Insets> {
+        self.run("insets", |env, act| {
+            let sdk = env.get_static_field("android/os/Build$VERSION", "SDK_INT", "I")?.i()?;
+            let win = env.call_method(act, "getWindow", "()Landroid/view/Window;", &[])?.l()?;
+            let decor = env.call_method(&win, "getDecorView", "()Landroid/view/View;", &[])?.l()?;
+            let wi = env.call_method(&decor, "getRootWindowInsets", "()Landroid/view/WindowInsets;", &[])?.l()?;
+            if wi.is_null() {
+                return Ok(None);
+            }
+            let top = env.call_method(&wi, "getSystemWindowInsetTop", "()I", &[])?.i()? as f32;
+            let bottom = env.call_method(&wi, "getSystemWindowInsetBottom", "()I", &[])?.i()? as f32;
+            let (mut edge_left, mut edge_right) = (0.0, 0.0);
+            if sdk >= 29 {
+                let g = env.call_method(&wi, "getSystemGestureInsets", "()Landroid/graphics/Insets;", &[])?.l()?;
+                edge_left = env.get_field(&g, "left", "I")?.i()? as f32;
+                edge_right = env.get_field(&g, "right", "I")?.i()? as f32;
+            }
+            // 0 = 3 boutons, 1 = 2 boutons, 2 = gestes (config du système).
+            let res = env.call_method(act, "getResources", "()Landroid/content/res/Resources;", &[])?.l()?;
+            let n = env.new_string("config_navBarInteractionMode")?;
+            let t = env.new_string("integer")?;
+            let p = env.new_string("android")?;
+            let id = env
+                .call_method(
+                    &res,
+                    "getIdentifier",
+                    "(Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;)I",
+                    &[(&n).into(), (&t).into(), (&p).into()],
+                )?
+                .i()?;
+            let mode = if id != 0 { env.call_method(&res, "getInteger", "(I)I", &[JValue::Int(id)])?.i()? } else { 0 };
+            let gestures = mode == 2 || (sdk >= 29 && edge_left > 0.0 && mode != 0);
+            Ok(Some(Insets { top, bottom, edge_left, edge_right, gestures }))
+        })
+        .flatten()
+    }
+
     fn system_dimen(&self, name: &str) -> i32 {
         self.run("dimen", |env, act| {
             let res = env.call_method(act, "getResources", "()Landroid/content/res/Resources;", &[])?.l()?;

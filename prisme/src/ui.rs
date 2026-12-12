@@ -6,15 +6,18 @@
 //!   recherche, suggestions (apps les plus utilisées), sections A–Z et index latéral.
 //! - Appui long : menus contextuels en verre (épingler, déplacer, infos, désinstaller).
 //! - Gestes : haut = bibliothèque, bas = notifications, gauche/droite = changer de fond.
+//!   Compatible navigation par gestes d'Android : marges réelles, bords laissés au
+//!   geste « retour », geste « accueil » qui referme proprement la bibliothèque.
 
 use crate::platform::Platform;
 use crate::render::{Glass, IconSlot, Renderer, Rgba, Xform, ICON_PX};
 use crate::text::{Text, BOLD, LIGHT, MEDIUM};
+use crate::util::{ease_in_out, ease_out, ease_out_back, fold, inside, lerp};
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::path::PathBuf;
 use std::time::Instant;
 
-const WHITE: Rgba = [1.0, 1.0, 1.0, 1.0];
+pub const WHITE: Rgba = [1.0, 1.0, 1.0, 1.0];
 const MAX_FAVS: usize = 24;
 const DOCK: usize = 4;
 
@@ -185,28 +188,17 @@ pub struct Ui {
     toast: Option<(String, f32)>,
     scrub: Option<(char, f32)>,
     swipe_dx: f32,
+    /// Bords réservés au geste « retour » (navigation par gestes), en px.
+    edge_l: f32,
+    edge_r: f32,
+    /// Navigation par gestes active.
+    pub gestures: bool,
+    insets_ok: bool,
     last_minute: i32,
     last_wall: (f32, [[f32; 3]; 5], i32, i32),
     launched: bool,
     metrics_ok: bool,
     pub redraw: bool,
-}
-
-fn fold(s: &str) -> String {
-    s.chars()
-        .flat_map(|c| c.to_lowercase())
-        .map(|c| match c {
-            'à' | 'á' | 'â' | 'ã' | 'ä' | 'å' => 'a',
-            'ç' => 'c',
-            'è' | 'é' | 'ê' | 'ë' => 'e',
-            'ì' | 'í' | 'î' | 'ï' => 'i',
-            'ñ' => 'n',
-            'ò' | 'ó' | 'ô' | 'õ' | 'ö' | 'œ' => 'o',
-            'ù' | 'ú' | 'û' | 'ü' => 'u',
-            'ý' | 'ÿ' => 'y',
-            _ => c,
-        })
-        .collect()
 }
 
 fn letter_of(folded: &str) -> char {
@@ -237,31 +229,6 @@ fn local_time() -> LocalTime {
             mon: (tm.tm_mon.clamp(0, 11)) as usize,
         }
     }
-}
-
-fn inside(r: &[f32; 4], x: f32, y: f32) -> bool {
-    x >= r[0] && y >= r[1] && x <= r[0] + r[2] && y <= r[1] + r[3]
-}
-
-fn ease_out(t: f32) -> f32 {
-    let t = t.clamp(0.0, 1.0);
-    1.0 - (1.0 - t).powi(3)
-}
-
-/// Courbe avec léger dépassement (effet ressort).
-fn ease_out_back(t: f32) -> f32 {
-    let t = t.clamp(0.0, 1.0);
-    let (c1, c3) = (1.70158, 2.70158);
-    1.0 + c3 * (t - 1.0).powi(3) + c1 * (t - 1.0).powi(2)
-}
-
-fn ease_in_out(t: f32) -> f32 {
-    let t = t.clamp(0.0, 1.0);
-    if t < 0.5 { 4.0 * t * t * t } else { 1.0 - (-2.0 * t + 2.0).powi(3) * 0.5 }
-}
-
-fn lerp(a: f32, b: f32, t: f32) -> f32 {
-    a + (b - a) * t
 }
 
 impl Ui {
@@ -327,6 +294,10 @@ impl Ui {
             toast: None,
             scrub: None,
             swipe_dx: 0.0,
+            edge_l: 0.0,
+            edge_r: 0.0,
+            gestures: false,
+            insets_ok: false,
             last_minute: -1,
             last_wall: (-1.0, [[0.0; 3]; 5], 0, 0),
             launched: false,
@@ -681,17 +652,26 @@ impl Ui {
 
     pub fn on_resume(&mut self, p: &dyn Platform) {
         self.refresh_apps(p);
+        // Retour à l'accueil (bouton, geste « balayer vers le haut » ou retour d'une app) :
+        // on retrouve toujours l'écran d'accueil propre, comme sur iOS.
+        // Les marges sont relues : le mode de navigation a pu changer.
+        self.insets_ok = false;
+        self.metrics_ok = false;
         if self.launched {
-            self.launched = false;
+            // Retour d'une app : l'accueil est déjà là, sans animation de fermeture.
             self.sheet = 0.0;
             self.sheet_v = 0.0;
-            self.sheet_target = 0.0;
             self.scroll = 0.0;
-            self.search.clear();
-            if self.search_on {
-                self.search_on = false;
-                p.show_keyboard(false);
-            }
+        }
+        // Appui sur Accueil (ou geste) alors que Prisme est déjà devant : la
+        // bibliothèque redescend en douceur.
+        self.launched = false;
+        self.sheet_target = 0.0;
+        self.from_pill = false;
+        self.search.clear();
+        if self.search_on {
+            self.search_on = false;
+            p.show_keyboard(false);
         }
         self.menu = None;
         self.launching = None;
@@ -714,6 +694,25 @@ impl Ui {
             self.top = if st > 0.0 { st } else { 28.0 * self.dp };
             self.bottom = if nb > 0.0 { nb } else { 24.0 * self.dp };
         }
+        if !self.insets_ok {
+            if let Some(i) = p.insets() {
+                self.insets_ok = true;
+                if i.top > 0.0 {
+                    self.top = i.top;
+                }
+                // En mode gestes la barre est une simple poignée : on garde un peu d'air.
+                self.bottom = if i.gestures { i.bottom.max(16.0 * self.dp) } else { i.bottom.max(8.0 * self.dp) };
+                self.edge_l = i.edge_left;
+                self.edge_r = i.edge_right;
+                self.gestures = i.gestures;
+                self.redraw = true;
+            }
+        }
+    }
+
+    /// Vrai si le toucher commence dans une bande de bord réservée au geste « retour ».
+    fn in_back_edge(&self, x: f32) -> bool {
+        self.gestures && (x < self.edge_l || x > self.w - self.edge_r)
     }
 
     pub fn needs_frame(&self) -> bool {
@@ -1068,7 +1067,9 @@ impl Ui {
             } else if self.sheet_target < 0.5 && self.sheet < 0.5 {
                 if dy.abs() > dx.abs() {
                     self.touch.drag = if dy < 0.0 { Drag::Sheet } else { Drag::Notif };
-                } else {
+                } else if !self.in_back_edge(self.touch.x0) {
+                    // Glisser horizontal = changer de fond, sauf depuis les bords
+                    // (le système y lit le geste « retour »).
                     self.touch.drag = Drag::Swipe;
                 }
                 self.touch.sheet0 = self.sheet;

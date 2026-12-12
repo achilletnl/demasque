@@ -13,12 +13,15 @@ pub struct Gfx {
     config: egl::Config,
     context: egl::Context,
     surface: Option<egl::Surface>,
+    interval: i32,
     pub r: Renderer,
 }
 
 impl Gfx {
     /// Crée le contexte et la surface pour la fenêtre `window` (ANativeWindow*).
-    pub fn new(window: *mut c_void) -> Option<Self> {
+    /// `interval` : 1 = synchro écran bloquante (fil de rendu dédié),
+    /// 0 = non bloquant (rendu sur le fil d'interface, cadencé par Choreographer).
+    pub fn new(window: *mut c_void, interval: i32) -> Option<Self> {
         let egl = egl::Instance::new(egl::Static);
         let display = unsafe { egl.get_display(egl::DEFAULT_DISPLAY) }?;
         egl.initialize(display).ok()?;
@@ -42,7 +45,7 @@ impl Gfx {
         let context = egl.create_context(display, config, None, &ctx_attribs).ok()?;
         let surface = unsafe { egl.create_window_surface(display, config, window as egl::NativeWindowType, None) }.ok()?;
         egl.make_current(display, Some(surface), Some(surface), Some(context)).ok()?;
-        let _ = egl.swap_interval(display, 1);
+        let _ = egl.swap_interval(display, interval);
 
         // Les fonctions GLES sont chargées depuis libGLESv3, puis via eglGetProcAddress.
         let lib = unsafe { libc::dlopen(c"libGLESv3.so".as_ptr(), libc::RTLD_NOW | libc::RTLD_LOCAL) };
@@ -60,7 +63,7 @@ impl Gfx {
             })
         };
         let r = Renderer::new(gl);
-        Some(Gfx { egl, display, config, context, surface: Some(surface), r })
+        Some(Gfx { egl, display, config, context, surface: Some(surface), interval, r })
     }
 
     pub fn attach(&mut self, window: *mut c_void) {
@@ -71,7 +74,7 @@ impl Gfx {
         } {
             Ok(s) => {
                 if self.egl.make_current(self.display, Some(s), Some(s), Some(self.context)).is_ok() {
-                    let _ = self.egl.swap_interval(self.display, 1);
+                    let _ = self.egl.swap_interval(self.display, self.interval);
                 }
                 self.surface = Some(s);
             }
@@ -103,5 +106,12 @@ impl Gfx {
                 log::warn!("swap : {e}");
             }
         }
+    }
+}
+
+impl Drop for Gfx {
+    fn drop(&mut self) {
+        self.detach();
+        let _ = self.egl.destroy_context(self.display, self.context);
     }
 }

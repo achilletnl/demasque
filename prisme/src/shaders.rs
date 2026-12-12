@@ -361,3 +361,18 @@ void main() {
     }
 }
 "#;
+
+/// Copie d'une texture dans un rectangle (repère GL), sans effet.
+pub const COPY_FS: &str = r#"#version 300 es
+precision highp float;
+uniform sampler2D u_tex;
+uniform vec4 u_rect;
+uniform float u_flip;
+out vec4 o;
+void main() {
+    vec2 uv = (gl_FragCoord.xy - u_rect.xy) / u_rect.zw;
+    if (uv.x < 0.0 || uv.y < 0.0 || uv.x > 1.0 || uv.y > 1.0) discard;
+    if (u_flip > 0.5) uv.y = 1.0 - uv.y;
+    o = texture(u_tex, uv);
+}
+"#;

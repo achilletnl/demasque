@@ -152,29 +152,7 @@ mod desktop {
         }
 
         fn shot(&mut self, name: &str) {
-            let mut buf = vec![0u8; (W * H * 4) as usize];
-            unsafe {
-                self.r.gl.finish();
-                self.r.gl.read_pixels(
-                    0,
-                    0,
-                    W,
-                    H,
-                    glow::RGBA,
-                    glow::UNSIGNED_BYTE,
-                    glow::PixelPackData::Slice(Some(&mut buf)),
-                );
-            }
-            let mut ppm = format!("P6\n{W} {H}\n255\n").into_bytes();
-            for y in (0..H).rev() {
-                for x in 0..W {
-                    let i = ((y * W + x) * 4) as usize;
-                    ppm.extend_from_slice(&buf[i..i + 3]);
-                }
-            }
-            let path = format!("{}/{name}.ppm", self.out);
-            std::fs::write(&path, ppm).unwrap();
-            println!("capture : {path}");
+            save_ppm(&self.r.gl, W, H, &format!("{}/{name}.ppm", self.out));
         }
 
         fn dp(&self) -> f32 {
@@ -182,11 +160,9 @@ mod desktop {
         }
     }
 
-    pub fn run() {
-        let args: Vec<String> = std::env::args().collect();
-        let out = args.get(1).cloned().unwrap_or_else(|| "apercu".into());
-        std::fs::create_dir_all(&out).unwrap();
-
+    /// Contexte GLES 3 hors écran (Mesa « surfaceless », rendu logiciel llvmpipe).
+    /// Le contexte EGL vit jusqu'à la fin du programme.
+    pub fn make_gl(w: i32, h: i32) -> glow::Context {
         let lib = unsafe { libloading::Library::new("libEGL.so.1") }.expect("libEGL");
         let egl = unsafe { egl::DynamicInstance::<egl::EGL1_5>::load_required_from(lib) }.expect("EGL 1.5");
         // Mesa « surfaceless » : rendu logiciel llvmpipe, sans serveur graphique.
@@ -215,7 +191,7 @@ mod desktop {
             .unwrap()
             .expect("config");
         let surf = egl
-            .create_pbuffer_surface(display, cfg, &[egl::WIDTH, W, egl::HEIGHT, H, egl::NONE])
+            .create_pbuffer_surface(display, cfg, &[egl::WIDTH, w, egl::HEIGHT, h, egl::NONE])
             .expect("pbuffer");
         let ctx = egl
             .create_context(display, cfg, None, &[egl::CONTEXT_CLIENT_VERSION, 3, egl::NONE])
@@ -226,6 +202,122 @@ mod desktop {
                 egl.get_proc_address(n).map_or(std::ptr::null(), |f| f as *const c_void)
             })
         };
+        std::mem::forget(egl);
+        gl
+    }
+
+    /// Enregistre l'image affichée (w × h) en PPM.
+    pub fn save_ppm(gl: &glow::Context, w: i32, h: i32, path: &str) {
+        let mut buf = vec![0u8; (w * h * 4) as usize];
+        unsafe {
+            gl.finish();
+            gl.read_pixels(0, 0, w, h, glow::RGBA, glow::UNSIGNED_BYTE, glow::PixelPackData::Slice(Some(&mut buf)));
+        }
+        let mut ppm = format!("P6\n{w} {h}\n255\n").into_bytes();
+        for y in (0..h).rev() {
+            for x in 0..w {
+                let i = ((y * w + x) * 4) as usize;
+                ppm.extend_from_slice(&buf[i..i + 3]);
+            }
+        }
+        std::fs::write(path, ppm).unwrap();
+        println!("capture : {path}");
+    }
+
+    pub fn run() {
+        let args: Vec<String> = std::env::args().collect();
+        let out = args.get(1).cloned().unwrap_or_else(|| "apercu".into());
+        std::fs::create_dir_all(&out).unwrap();
+        match args.get(2).map(String::as_str) {
+            Some("clavier") => clavier(&out),
+            _ => launcher(out),
+        }
+    }
+
+    /// Prisme Clavier : quelques états typiques.
+    fn clavier(out: &str) {
+        use prisme::clavier::{Field, Keyboard, Output};
+        let dp = DPI as f32 / 160.0;
+        let bottom = 48.0;
+        let mut kb = Keyboard::new(dp);
+        let kh = (kb.content_height() + bottom) as i32;
+        let gl = make_gl(W, kh);
+        let mut r = Renderer::new(gl);
+        let mut text = Text::new();
+        r.resize(W, kh);
+        kb.set_size(W as f32, kh as f32, dp, bottom);
+        kb.start(Field { action: "Envoyer".into(), auto_caps: true, suggest: true, ..Default::default() });
+        // Petit champ simulé : on applique les sorties du clavier.
+        let mut field = String::from("Salut ! On se voit ");
+        let apply = |kb: &mut Keyboard, field: &mut String| {
+            for o in kb.take_output() {
+                match o {
+                    Output::Commit(s) => field.push_str(&s),
+                    Output::DeleteBefore(n) => {
+                        for _ in 0..n {
+                            field.pop();
+                        }
+                    }
+                    Output::Key(prisme::clavier::KEY_DEL) => {
+                        field.pop();
+                    }
+                    _ => {}
+                }
+            }
+            let caps = field.trim_end().ends_with(['.', '!', '?']) || field.is_empty();
+            kb.set_context(field, caps);
+        };
+        let frames = |kb: &mut Keyboard, r: &mut Renderer, text: &mut Text, secs: f32| {
+            let end = Instant::now() + Duration::from_secs_f32(secs);
+            let mut last = Instant::now();
+            loop {
+                let now = Instant::now();
+                kb.update(now.duration_since(last).as_secs_f32());
+                last = now;
+                kb.draw(r, text);
+                if now >= end {
+                    break;
+                }
+            }
+        };
+        apply(&mut kb, &mut field);
+        // Tape « demaib » (faute de frappe) lettre par lettre.
+        for c in ["d", "e", "m", "a", "i", "b"] {
+            let (x, y) = kb.debug_key_center(c).unwrap();
+            kb.touch_down(1, x, y);
+            kb.touch_up(1, x, y);
+            apply(&mut kb, &mut field);
+        }
+        frames(&mut kb, &mut r, &mut text, 0.3);
+        save_ppm(&r.gl, W, kh, &format!("{out}/k1-suggestions.ppm"));
+        println!("champ : {field:?}");
+        // Bulle d'aperçu sur « z ».
+        let (x, y) = kb.debug_key_center("z").unwrap();
+        kb.touch_down(2, x, y);
+        frames(&mut kb, &mut r, &mut text, 0.2);
+        save_ppm(&r.gl, W, kh, &format!("{out}/k2-bulle.ppm"));
+        kb.touch_cancel();
+        // Appui long sur « e » : accents.
+        let (x, y) = kb.debug_key_center("e").unwrap();
+        kb.touch_down(3, x, y);
+        frames(&mut kb, &mut r, &mut text, 0.6);
+        kb.touch_move(3, x + 60.0, y - 140.0);
+        frames(&mut kb, &mut r, &mut text, 0.1);
+        save_ppm(&r.gl, W, kh, &format!("{out}/k3-accents.ppm"));
+        kb.touch_up(3, x + 60.0, y - 140.0);
+        apply(&mut kb, &mut field);
+        // Chiffres.
+        let (x, y) = kb.debug_key_center("123").unwrap();
+        kb.touch_down(4, x, y);
+        kb.touch_up(4, x, y);
+        frames(&mut kb, &mut r, &mut text, 0.4);
+        save_ppm(&r.gl, W, kh, &format!("{out}/k4-chiffres.ppm"));
+        println!("champ : {field:?}");
+    }
+
+    fn launcher(out: String) {
+
+        let gl = make_gl(W, H);
         println!("GL : {}", unsafe { gl.get_parameter_string(glow::RENDERER) });
 
         let p = Fake {
